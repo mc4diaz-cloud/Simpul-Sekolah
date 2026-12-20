@@ -143,13 +143,15 @@ function isSmtpConfigured(): boolean {
   return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
 }
 
-async function sendEmailIfConfigured(params: {
+type SmtpStatus = 'sent' | 'unconfigured' | 'send_failed';
+
+async function sendEmailWithStatus(params: {
   to: string;
   subject: string;
   text: string;
   html: string;
-}): Promise<boolean> {
-  if (!isSmtpConfigured()) return false;
+}): Promise<SmtpStatus> {
+  if (!isSmtpConfigured()) return 'unconfigured';
   try {
     const transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST,
@@ -167,11 +169,59 @@ async function sendEmailIfConfigured(params: {
       text: params.text,
       html: params.html,
     });
-    return true;
+    return 'sent';
   } catch (err) {
     console.error('SMTP email dispatch error:', err);
-    return false;
+    return 'send_failed';
   }
+}
+
+async function sendEmailIfConfigured(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<boolean> {
+  return (await sendEmailWithStatus(params)) === 'sent';
+}
+
+function build2FAEmailContent(params: { otp: string; purpose: 'claim' | 'login' | 'register' }) {
+  const heading =
+    params.purpose === 'register'
+      ? 'Verifikasi Pendaftaran Akun Baru'
+      : params.purpose === 'claim'
+        ? 'Verifikasi Aktivasi Akun Admin'
+        : 'Verifikasi Masuk Akun';
+
+  const subject = `[Simpul Sekolah] Kode OTP 2FA — ${heading}`;
+  const text = [
+    'Halo,',
+    '',
+    `Gunakan kode OTP 2FA berikut untuk ${heading.toLowerCase()} di Simpul Sekolah:`,
+    '',
+    `    ${params.otp}`,
+    '',
+    'Kode ini berlaku selama 5 menit.',
+    'PERINGATAN KEAMANAN: Jangan bagikan kode ini kepada siapa pun, termasuk pihak yang mengatasnamakan Admin atau sekolah.',
+    'Jika Anda tidak merasa melakukan permintaan ini, abaikan email ini dan segera ubah kata sandi akun Anda.',
+  ].join('\n');
+
+  const html = `
+    <div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;color:#0f172a;background:#ffffff">
+      <h2 style="margin:0 0 8px;font-size:18px;color:#1e3a8a">Simpul Sekolah</h2>
+      <p style="margin:0 0 16px;font-size:13px;color:#475569">${heading}</p>
+      <p style="margin:0 0 12px;font-size:14px">Gunakan kode OTP 2FA berikut untuk melanjutkan:</p>
+      <div style="margin:16px 0;padding:16px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;text-align:center">
+        <span style="font-family:'Courier New',monospace;font-size:30px;font-weight:700;letter-spacing:6px;color:#1e3a8a">${params.otp}</span>
+      </div>
+      <p style="margin:0 0 12px;font-size:13px;color:#334155">Kode ini berlaku selama <strong>5 menit</strong>.</p>
+      <div style="margin-top:16px;padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;font-size:12px;color:#991b1b;line-height:1.5">
+        <strong>Peringatan Keamanan:</strong> Jangan bagikan kode ini kepada orang lain, termasuk pihak yang mengatasnamakan Admin atau sekolah. Jika Anda tidak merasa meminta kode ini, abaikan email ini.
+      </div>
+    </div>
+  `.trim();
+
+  return { subject, text, html };
 }
 
 interface AuthedRequest extends express.Request {
@@ -402,6 +452,7 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       rlsEnabled: isPostgresConfigured(),
       tursoConfigured: isTursoConfigured(),
       cloudinaryConfigured: isCloudinaryConfigured(),
+      smtpConfigured: isSmtpConfigured(),
       twoFactorStore: isPostgresConfigured() ? 'prisma-postgres' : 'local-memory',
     });
   });
@@ -502,12 +553,12 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       pending2FAMemory.set(challengeId, challengeObj);
     }
 
-    const sentViaSmtp = await sendEmailIfConfigured({
+    const emailContent = build2FAEmailContent({ otp, purpose: 'claim' });
+    const smtpStatus = await sendEmailWithStatus({
       to: cleanEmail,
-      subject: '[Simpul Sekolah] Kode Verifikasi 2FA Terenkripsi',
-      text: `Kode OTP 2FA Anda: ${otp}\nAmplop Kriptografi: ${encryptedEnvelope}\nBerlaku 5 menit.`,
-      html: `<p>Kode OTP 2FA Anda: <strong>${otp}</strong></p><p>Amplop Kriptografi: <code>${encryptedEnvelope}</code></p>`,
+      ...emailContent,
     });
+    const sentViaSmtp = smtpStatus === 'sent';
 
     appendAuditLog({
       userId: adminUser.id,
@@ -526,6 +577,7 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       challengeId,
       email: cleanEmail,
       sentViaSmtp,
+      smtpStatus,
       encryptedEnvelope,
       previewOtp: sentViaSmtp ? undefined : otp,
     });
@@ -707,12 +759,12 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       pending2FAMemory.set(challengeId, challengeObj);
     }
 
-    const sentViaSmtp = await sendEmailIfConfigured({
+    const emailContent = build2FAEmailContent({ otp, purpose: 'login' });
+    const smtpStatus = await sendEmailWithStatus({
       to: user.email,
-      subject: '[Simpul Sekolah] Kode Enkripsi Verifikasi 2FA',
-      text: `Kode OTP 2FA Anda: ${otp}\nAmplop Kriptografi: ${encryptedEnvelope}\nLokasi: ${location.latitude}, ${location.longitude}`,
-      html: `<p>Kode OTP 2FA Anda: <strong>${otp}</strong></p><p>Amplop Kriptografi: <code>${encryptedEnvelope}</code></p>`,
+      ...emailContent,
     });
+    const sentViaSmtp = smtpStatus === 'sent';
 
     appendAuditLog({
       userId: user.id,
@@ -731,6 +783,7 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       challengeId,
       email: user.email,
       sentViaSmtp,
+      smtpStatus,
       encryptedEnvelope,
       previewOtp: sentViaSmtp ? undefined : otp,
       isNewRegistration: false,
@@ -841,14 +894,14 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       pending2FAMemory.set(challengeId, challengeObj);
     }
 
-    const sentViaSmtp = cleanIdentifier.includes('@')
-      ? await sendEmailIfConfigured({
+    const regEmailContent = build2FAEmailContent({ otp, purpose: 'register' });
+    const smtpStatus: SmtpStatus = cleanIdentifier.includes('@')
+      ? await sendEmailWithStatus({
           to: cleanIdentifier,
-          subject: '[Simpul Sekolah] Kode Verifikasi 2FA Daftar Akun Baru',
-          text: `Kode OTP 2FA pendaftaran akun baru Anda: ${otp}\nAmplop Kriptografi: ${encryptedEnvelope}\nLokasi: ${location.latitude}, ${location.longitude}`,
-          html: `<p>Kode OTP 2FA pendaftaran akun baru Anda: <strong>${otp}</strong></p><p>Amplop Kriptografi: <code>${encryptedEnvelope}</code></p>`,
+          ...regEmailContent,
         })
-      : false;
+      : 'unconfigured';
+    const sentViaSmtp = smtpStatus === 'sent';
 
     appendAuditLog({
       userId,
@@ -867,6 +920,7 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       challengeId,
       email: cleanIdentifier,
       sentViaSmtp,
+      smtpStatus,
       encryptedEnvelope,
       previewOtp: sentViaSmtp ? undefined : otp,
       isNewRegistration: true,

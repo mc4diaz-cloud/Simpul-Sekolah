@@ -65,6 +65,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
     challengeId: string;
     email: string;
     sentViaSmtp: boolean;
+    smtpStatus?: 'sent' | 'unconfigured' | 'send_failed';
     encryptedEnvelope: string;
     previewOtp?: string;
     isNewRegistration?: boolean;
@@ -777,8 +778,12 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
               </div>
 
               {challenge.previewOtp && !challenge.sentViaSmtp && (
-                <div className="border border-slate-200 rounded-lg p-3.5 bg-slate-50 text-xs text-slate-600 space-y-1">
-                  <div>SMTP email belum aktif di lingkungan pratinjau — kode sementara:</div>
+                <div className="border border-amber-200 rounded-lg p-3.5 bg-amber-50/70 text-xs text-amber-900 space-y-1">
+                  <div>
+                    {challenge.smtpStatus === 'send_failed'
+                      ? 'Pengiriman email SMTP gagal (periksa Sandi Aplikasi Gmail 16 huruf, port SMTP, dan log server). Kode sementara:'
+                      : 'Layanan email SMTP belum aktif di server (pastikan variabel SMTP sudah diisi di Vercel lalu redeploy). Kode sementara:'}
+                  </div>
                   <div className="text-sm font-mono font-bold text-blue-900">
                     <span data-testid="preview-otp">{challenge.previewOtp}</span>
                   </div>
