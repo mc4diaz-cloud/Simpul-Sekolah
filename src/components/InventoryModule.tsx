@@ -5,6 +5,7 @@ import { formatRupiah } from '../utils/schoolLogic';
 import { exportToExcel } from '../utils/exportEngine';
 import { ExcelImportButton } from './ExcelImportButton';
 import { parseInventoryExcelRows, type ImportedInventoryRow } from '../utils/importEngine';
+import { ModalSelect } from './ui/ModalSelect';
 
 interface InventoryModuleProps {
   inventory: InventoryItem[];
@@ -160,17 +161,18 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Kategori</label>
-            <select
+            <ModalSelect
+              modalTitle="Pilih Kategori Aset"
               value={kategori}
-              onChange={(e) => setKategori(e.target.value as InventoryItem['kategori'])}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-            >
-              <option value="TIK & Komputer">TIK & Komputer</option>
-              <option value="Mebelair">Mebelair</option>
-              <option value="Laboratorium">Laboratorium</option>
-              <option value="Perpustakaan">Perpustakaan</option>
-              <option value="Sarpras Lainnya">Sarpras Lainnya</option>
-            </select>
+              onChange={(val) => setKategori(val as InventoryItem['kategori'])}
+              options={[
+                { value: 'TIK & Komputer', label: 'TIK & Komputer' },
+                { value: 'Mebelair', label: 'Mebelair' },
+                { value: 'Laboratorium', label: 'Laboratorium' },
+                { value: 'Perpustakaan', label: 'Perpustakaan' },
+                { value: 'Sarpras Lainnya', label: 'Sarpras Lainnya' },
+              ]}
+            />
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Jumlah & Satuan</label>
@@ -193,25 +195,27 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Kondisi & Sumber</label>
             <div className="grid grid-cols-2 gap-2">
-              <select
+              <ModalSelect
+                modalTitle="Pilih Kondisi Barang"
                 value={kondisi}
-                onChange={(e) => setKondisi(e.target.value as InventoryItem['kondisi'])}
-                className="px-2 py-2 text-sm border border-slate-300 rounded-lg"
-              >
-                <option value="Baik">Baik</option>
-                <option value="Rusak Ringan">Rusak Ringan</option>
-                <option value="Rusak Berat">Rusak Berat</option>
-              </select>
-              <select
+                onChange={(val) => setKondisi(val as InventoryItem['kondisi'])}
+                options={[
+                  { value: 'Baik', label: 'Baik' },
+                  { value: 'Rusak Ringan', label: 'Rusak Ringan' },
+                  { value: 'Rusak Berat', label: 'Rusak Berat' },
+                ]}
+              />
+              <ModalSelect
+                modalTitle="Pilih Sumber Dana"
                 value={sumberDana}
-                onChange={(e) => setSumberDana(e.target.value as InventoryItem['sumberDana'])}
-                className="px-2 py-2 text-sm border border-slate-300 rounded-lg"
-              >
-                <option value="BOS">BOS</option>
-                <option value="APBD">APBD</option>
-                <option value="Komite">Komite</option>
-                <option value="Hibah">Hibah</option>
-              </select>
+                onChange={(val) => setSumberDana(val as InventoryItem['sumberDana'])}
+                options={[
+                  { value: 'BOS', label: 'BOS' },
+                  { value: 'APBD', label: 'APBD' },
+                  { value: 'Komite', label: 'Komite' },
+                  { value: 'Hibah', label: 'Hibah' },
+                ]}
+              />
             </div>
           </div>
           <div>

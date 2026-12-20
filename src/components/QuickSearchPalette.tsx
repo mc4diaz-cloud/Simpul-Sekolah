@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Search, Users, UserCheck, FileText, Package, Wallet, X } from 'lucide-react';
 import type { SchoolDatabaseSnapshot } from '../types/school';
 
@@ -17,6 +17,14 @@ export const QuickSearchPalette: React.FC<QuickSearchPaletteProps> = ({
   onSelectTab,
   onClose,
 }) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -121,11 +129,15 @@ export const QuickSearchPalette: React.FC<QuickSearchPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/40 flex items-start justify-center pt-20 p-4"
+      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-start justify-center pt-20 p-4 animate-modal-backdrop"
       onClick={onClose}
+      role="presentation"
     >
       <div
-        className="w-full max-w-2xl bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pencarian cepat data sekolah"
+        className="w-full max-w-2xl bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden animate-modal-panel"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-200">

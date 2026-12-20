@@ -77,16 +77,12 @@ interface GitHubRepoApiResponse {
   private?: boolean;
 }
 
-function buildGitHubHeaders(token?: string, accept = 'application/vnd.github+json'): Record<string, string> {
-  const headers: Record<string, string> = {
+function buildGitHubHeaders(accept = 'application/vnd.github+json'): Record<string, string> {
+  return {
     Accept: accept,
     'User-Agent': 'Simpul-Sekolah-App',
     'X-GitHub-Api-Version': '2022-11-28',
   };
-  if (token && token.trim()) {
-    headers.Authorization = `Bearer ${token.trim()}`;
-  }
-  return headers;
 }
 
 function pickPreferredAsset(assets: GitHubReleaseApiAsset[] | undefined): GitHubReleaseApiAsset | null {
@@ -103,7 +99,6 @@ export async function resolveGitHubReleaseAssets(params: {
   repoInput?: unknown;
   schoolRepoUrl?: string;
   envRepo?: string;
-  githubToken?: string;
   fetchImpl?: typeof fetch;
 }): Promise<ResolvedGitHubReleaseAsset> {
   const slug =
@@ -123,7 +118,7 @@ export async function resolveGitHubReleaseAssets(params: {
   const [owner, repo] = slug.split('/');
   const releaseUrl = `https://github.com/${owner}/${repo}/releases/latest`;
   const fetchFn = params.fetchImpl || fetch;
-  const headers = buildGitHubHeaders(params.githubToken);
+  const headers = buildGitHubHeaders();
 
   try {
     const repoMetaRes = await fetchFn(
@@ -138,8 +133,7 @@ export async function resolveGitHubReleaseAssets(params: {
         repoSlug: slug,
         releaseUrl,
         isPrivate: true,
-        reason:
-          'Repositori GitHub bersifat Private atau belum dapat diakses tanpa GITHUB_TOKEN di server.',
+        reason: 'Repositori GitHub belum dapat diakses secara publik.',
       };
     }
 
@@ -191,8 +185,7 @@ export async function resolveGitHubReleaseAssets(params: {
       };
     }
 
-    // For public repositories, direct CDN download saves Vercel bandwidth/quota.
-    // For private repositories, proxy safely via server using server-side GITHUB_TOKEN.
+    // Direct GitHub CDN download saves Vercel bandwidth/quota for public repositories.
     const directGitHubDownload = !isPrivate && Boolean(preferred?.browser_download_url);
     const downloadUrl = directGitHubDownload
       ? preferred!.browser_download_url!
@@ -225,7 +218,6 @@ export async function resolveGitHubDownloadTarget(params: {
   repoInput?: unknown;
   schoolRepoUrl?: string;
   envRepo?: string;
-  githubToken?: string;
   fetchImpl?: typeof fetch;
 }): Promise<GitHubStreamTarget | null> {
   const slug =
@@ -236,7 +228,7 @@ export async function resolveGitHubDownloadTarget(params: {
 
   const [owner, repo] = slug.split('/');
   const fetchFn = params.fetchImpl || fetch;
-  const jsonHeaders = buildGitHubHeaders(params.githubToken);
+  const jsonHeaders = buildGitHubHeaders();
 
   const releaseRes = await fetchFn(
     `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`,
@@ -252,7 +244,7 @@ export async function resolveGitHubDownloadTarget(params: {
     return {
       fetchUrl: preferred.url,
       filename: preferred.name || 'simpul-sekolah-source-and-assets.zip',
-      headers: buildGitHubHeaders(params.githubToken, 'application/octet-stream'),
+      headers: buildGitHubHeaders('application/octet-stream'),
     };
   }
 
@@ -260,7 +252,7 @@ export async function resolveGitHubDownloadTarget(params: {
     return {
       fetchUrl: releaseData.zipball_url,
       filename: `${repo}-${tagName}.zip`,
-      headers: buildGitHubHeaders(params.githubToken, 'application/vnd.github+json'),
+      headers: buildGitHubHeaders('application/vnd.github+json'),
     };
   }
 

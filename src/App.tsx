@@ -36,6 +36,12 @@ import { InventoryModule } from './components/InventoryModule';
 import { FinanceModule } from './components/FinanceModule';
 import { AdminMonitorModule } from './components/AdminMonitorModule';
 import { QuickSearchPalette } from './components/QuickSearchPalette';
+import {
+  NotificationCenterModal,
+  NotificationPopupModal,
+  inferNotificationMeta,
+  type AppNotification,
+} from './components/ui/NotificationModal';
 import { encryptPayloadAES256 } from './utils/cryptoEngine';
 import {
   readGitHubAutoDownloadRecord,
@@ -53,7 +59,8 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sseConnected, setSseConnected] = useState(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [activeNotification, setActiveNotification] = useState<AppNotification | null>(null);
+  const [notifCenterOpen, setNotifCenterOpen] = useState(false);
   const [githubSyncStatus, setGithubSyncStatus] = useState<{
     info: GitHubReleaseAssetInfo | null;
     record: GitHubAutoDownloadRecord | null;
@@ -62,10 +69,25 @@ export default function App() {
     record: typeof window !== 'undefined' ? readGitHubAutoDownloadRecord() : null,
   }));
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3500);
-  }, []);
+  const showToast = useCallback(
+    (
+      msg: string,
+      opts?: Partial<Pick<AppNotification, 'title' | 'variant' | 'detail' | 'actionLabel' | 'onAction'>>
+    ) => {
+      const inferred = inferNotificationMeta(msg);
+      setActiveNotification({
+        id: `notif-${Date.now()}`,
+        title: opts?.title || inferred.title,
+        variant: opts?.variant || inferred.variant,
+        message: msg,
+        detail: opts?.detail,
+        actionLabel: opts?.actionLabel,
+        onAction: opts?.onAction,
+        timestamp: new Date().toISOString(),
+      });
+    },
+    []
+  );
 
   const apiFetch = useCallback(
     async (url: string, options?: RequestInit) => {
@@ -160,37 +182,29 @@ export default function App() {
       .then((res) => {
         if (!active) return;
         setGithubSyncStatus({ info: res.info, record: res.record });
-        if (res.triggered) {
-          showToast(
-            `Aset rilis (${res.info.tagName || 'latest'}) diunduh otomatis dari GitHub.`
-          );
-        }
       })
       .catch(() => {
-        // Non-blocking background asset sync
+        // Silent background asset sync
       });
     return () => {
       active = false;
     };
   }, [data?.school?.githubRepoUrl, showToast]);
 
-  const pendingApprovalsCount = useMemo(
-    () => data?.letters.filter((l) => l.status === 'Menunggu Persetujuan').length || 0,
+  const pendingLetters = useMemo(
+    () => data?.letters.filter((l) => l.status === 'Menunggu Persetujuan') || [],
     [data]
   );
+  const pendingApprovalsCount = pendingLetters.length;
 
   if (!session) {
     return (
       <>
         <AuthSecurityGate onAuthenticated={setSession} />
-        {toastMsg && (
-          <div
-            role="status"
-            className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg"
-          >
-            {toastMsg}
-          </div>
-        )}
+        <NotificationPopupModal
+          notification={activeNotification}
+          onClose={() => setActiveNotification(null)}
+        />
       </>
     );
   }
@@ -536,13 +550,15 @@ export default function App() {
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
-              aria-label="Notifikasi persetujuan surat"
-              onClick={() => setActiveTab('surat')}
-              className="relative p-2 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
+              aria-label="Buka pusat notifikasi"
+              onClick={() => setNotifCenterOpen(true)}
+              className="relative p-2 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer transition-colors"
             >
               <Bell className="w-4 h-4" />
               {pendingApprovalsCount > 0 && (
-                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-600" />
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-600 text-white text-[10px] font-mono font-semibold flex items-center justify-center">
+                  {pendingApprovalsCount > 9 ? '9+' : pendingApprovalsCount}
+                </span>
               )}
             </button>
 
@@ -677,14 +693,18 @@ export default function App() {
         />
       )}
 
-      {toastMsg && (
-        <div
-          role="status"
-          className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg"
-        >
-          {toastMsg}
-        </div>
-      )}
+      <NotificationCenterModal
+        open={notifCenterOpen}
+        onClose={() => setNotifCenterOpen(false)}
+        pendingLetters={pendingLetters}
+        recentLogs={data?.auditLogs || []}
+        onNavigateTab={setActiveTab}
+      />
+
+      <NotificationPopupModal
+        notification={activeNotification}
+        onClose={() => setActiveNotification(null)}
+      />
     </div>
   );
 }

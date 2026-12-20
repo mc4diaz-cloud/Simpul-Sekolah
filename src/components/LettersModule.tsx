@@ -13,6 +13,7 @@ import {
   Plus,
   Camera,
 } from 'lucide-react';
+import { ModalSelect } from './ui/ModalSelect';
 import type {
   OfficialLetter,
   SchoolProfile,
@@ -399,22 +400,19 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
               <label htmlFor="letter-template-select" className="block text-xs font-semibold text-slate-800 mb-1">
                 Template Format Surat Resmi Sekolah
               </label>
-              <select
+              <ModalSelect
                 id="letter-template-select"
+                modalTitle="Pilih Template Format Surat"
+                modalSubtitle="Template otomatis mengisi redaksi, klasifikasi, dan format surat resmi."
                 value={templateId}
-                onChange={(e) => applyTemplateSelection(e.target.value as LetterTemplateId)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 bg-white rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
-              >
-                {(['Kepegawaian & SK', 'Kesiswaan', 'Dinas & Umum'] as const).map((grp) => (
-                  <optgroup key={grp} label={grp}>
-                    {LETTER_TEMPLATES.filter((t) => t.group === grp).map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+                searchable
+                onChange={(val) => applyTemplateSelection(val as LetterTemplateId)}
+                options={LETTER_TEMPLATES.map((t) => ({
+                  value: t.id,
+                  label: t.label,
+                  group: t.group,
+                }))}
+              />
             </div>
 
             {activeTemplateSpec.subjectType === 'staff' && (
@@ -422,22 +420,26 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
                 <label htmlFor="letter-staff-picker" className="block text-xs font-semibold text-slate-800 mb-1">
                   Pilih Guru / Pegawai (Auto-Isi Dapodik)
                 </label>
-                <select
+                <ModalSelect
                   id="letter-staff-picker"
+                  modalTitle="Pilih Guru / Pegawai"
+                  modalSubtitle="Data NIP/NIPPPK dan jabatan akan terisi otomatis ke dalam surat."
                   value={selectedStaffId}
-                  onChange={(e) => {
-                    setSelectedStaffId(e.target.value);
-                    applyTemplateSelection(templateId, selectedStudentId, e.target.value);
+                  searchable
+                  placeholder="-- Pilih Guru / Pegawai --"
+                  onChange={(val) => {
+                    setSelectedStaffId(val);
+                    applyTemplateSelection(templateId, selectedStudentId, val);
                   }}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 bg-white rounded-lg"
-                >
-                  <option value="">-- Pilih Guru / Pegawai --</option>
-                  {staff.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.nama} ({g.jabatan})
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: '-- Kosongkan Pilihan --' },
+                    ...staff.map((g) => ({
+                      value: g.id,
+                      label: g.nama,
+                      description: `${g.jabatan} · ${g.statusKepegawaian}`,
+                    })),
+                  ]}
+                />
               </div>
             )}
 
@@ -446,22 +448,26 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
                 <label htmlFor="letter-student-picker" className="block text-xs font-semibold text-slate-800 mb-1">
                   Pilih Siswa (Auto-Isi NISN & Data Dapodik)
                 </label>
-                <select
+                <ModalSelect
                   id="letter-student-picker"
+                  modalTitle="Pilih Siswa Terdaftar"
+                  modalSubtitle="Data NISN, kelas, dan identitas siswa akan terisi otomatis ke surat."
                   value={selectedStudentId}
-                  onChange={(e) => {
-                    setSelectedStudentId(e.target.value);
-                    applyTemplateSelection(templateId, e.target.value, selectedStaffId);
+                  searchable
+                  placeholder="-- Pilih Siswa Terdaftar --"
+                  onChange={(val) => {
+                    setSelectedStudentId(val);
+                    applyTemplateSelection(templateId, val, selectedStaffId);
                   }}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 bg-white rounded-lg"
-                >
-                  <option value="">-- Pilih Siswa Terdaftar --</option>
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.nama} — Kelas {s.rombel} (NISN {s.nisn})
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: '-- Kosongkan Pilihan --' },
+                    ...students.map((s) => ({
+                      value: s.id,
+                      label: s.nama,
+                      description: `Kelas ${s.rombel} · NISN ${s.nisn}`,
+                    })),
+                  ]}
+                />
               </div>
             )}
           </div>
@@ -469,53 +475,71 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Jenis / Arah Surat</label>
-              <select
+              <ModalSelect
+                modalTitle="Pilih Jenis / Arah Surat"
                 value={arah}
-                onChange={(e) => setArah(e.target.value as LetterDirection)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              >
-                <option value="keluar">Surat Keluar (Resmi Sekolah)</option>
-                <option value="masuk">Surat Masuk (Arsip Eksternal)</option>
-              </select>
+                onChange={(val) => setArah(val as LetterDirection)}
+                options={[
+                  {
+                    value: 'keluar',
+                    label: 'Surat Keluar (Resmi Sekolah)',
+                    description: 'Surat yang dibuat dan dikirim oleh sekolah.',
+                  },
+                  {
+                    value: 'masuk',
+                    label: 'Surat Masuk (Arsip Eksternal)',
+                    description: 'Surat dari dinas atau instansi luar untuk diarsipkan.',
+                  },
+                ]}
+              />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Format Kop Surat</label>
-              <select
+              <ModalSelect
+                modalTitle="Pilih Format Kop Surat"
                 value={kopStyle}
-                onChange={(e) => setKopStyle(e.target.value as KopStyle)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              >
-                <option value="aksara_bali">Kop dengan Aksara Bali (Baku Bali)</option>
-                <option value="biasa">Kop Standar Nasional (Biasa)</option>
-              </select>
+                onChange={(val) => setKopStyle(val as KopStyle)}
+                options={[
+                  {
+                    value: 'aksara_bali',
+                    label: 'Kop dengan Aksara Bali (Baku Bali)',
+                    description: 'Sesuai Pergub Bali No. 80 Tahun 2018.',
+                  },
+                  {
+                    value: 'biasa',
+                    label: 'Kop Standar Nasional (Biasa)',
+                    description: 'Kop surat latin resmi standar nasional.',
+                  },
+                ]}
+              />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Ukuran Kertas Cetak</label>
-              <select
+              <ModalSelect
+                modalTitle="Pilih Ukuran Kertas Cetak"
                 value={ukuranKertas}
-                onChange={(e) => setUkuranKertas(e.target.value as PaperSize)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              >
-                <option value="F4">F4 / Folio (215 × 330 mm)</option>
-                <option value="A4">A4 Standar (210 × 297 mm)</option>
-              </select>
+                onChange={(val) => setUkuranKertas(val as PaperSize)}
+                options={[
+                  { value: 'F4', label: 'F4 / Folio (215 × 330 mm)' },
+                  { value: 'A4', label: 'A4 Standar (210 × 297 mm)' },
+                ]}
+              />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Klasifikasi Tata Naskah</label>
-              <select
+              <ModalSelect
+                modalTitle="Pilih Klasifikasi Tata Naskah"
                 value={klasifikasiKode}
-                onChange={(e) => setKlasifikasiKode(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              >
-                {KLASIFIKASI_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                searchable
+                onChange={(val) => setKlasifikasiKode(val)}
+                options={KLASIFIKASI_OPTIONS.map((opt) => ({
+                  value: opt.code,
+                  label: opt.label,
+                }))}
+              />
             </div>
 
             <div>
@@ -531,16 +555,17 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Sifat & Lampiran</label>
               <div className="grid grid-cols-2 gap-2">
-                <select
+                <ModalSelect
+                  modalTitle="Pilih Sifat Surat"
                   value={sifat}
-                  onChange={(e) => setSifat(e.target.value as OfficialLetter['sifat'])}
-                  className="px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  <option value="Biasa">Biasa</option>
-                  <option value="Penting">Penting</option>
-                  <option value="Segera">Segera</option>
-                  <option value="Rahasia">Rahasia</option>
-                </select>
+                  onChange={(val) => setSifat(val as OfficialLetter['sifat'])}
+                  options={[
+                    { value: 'Biasa', label: 'Biasa' },
+                    { value: 'Penting', label: 'Penting' },
+                    { value: 'Segera', label: 'Segera' },
+                    { value: 'Rahasia', label: 'Rahasia' },
+                  ]}
+                />
                 <input
                   type="text"
                   value={lampiran}

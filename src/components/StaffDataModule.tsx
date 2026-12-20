@@ -11,6 +11,8 @@ import { exportToExcel } from '../utils/exportEngine';
 import { CloudinaryPhotoUploader } from './CloudinaryPhotoUploader';
 import { ExcelImportButton } from './ExcelImportButton';
 import { parseStaffExcelRows, type ImportedStaffRow } from '../utils/importEngine';
+import { ModalSelect } from './ui/ModalSelect';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface StaffDataModuleProps {
   staff: StaffMember[];
@@ -43,6 +45,8 @@ export const StaffDataModule: React.FC<StaffDataModuleProps> = ({
   const [telepon, setTelepon] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<StaffMember | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const canEdit = role === 'admin' || role === 'operator';
 
@@ -184,16 +188,17 @@ export const StaffDataModule: React.FC<StaffDataModuleProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Status Kepegawaian</label>
-              <select
+              <ModalSelect
+                modalTitle="Pilih Status Kepegawaian"
                 value={statusKepegawaian}
-                onChange={(e) => setStatusKepegawaian(e.target.value as StaffMember['statusKepegawaian'])}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              >
-                <option value="PNS">PNS</option>
-                <option value="PPPK">PPPK</option>
-                <option value="GTT">GTT (Non-ASN)</option>
-                <option value="PTT">PTT (Non-ASN)</option>
-              </select>
+                onChange={(val) => setStatusKepegawaian(val as StaffMember['statusKepegawaian'])}
+                options={[
+                  { value: 'PNS', label: 'PNS', description: 'Pegawai Negeri Sipil (18 digit NIP).' },
+                  { value: 'PPPK', label: 'PPPK', description: 'Pegawai Pemerintah dengan Perjanjian Kerja.' },
+                  { value: 'GTT', label: 'GTT (Non-ASN)', description: 'Guru Tidak Tetap.' },
+                  { value: 'PTT', label: 'PTT (Non-ASN)', description: 'Pegawai Tidak Tetap.' },
+                ]}
+              />
             </div>
 
             <div>
@@ -389,7 +394,7 @@ export const StaffDataModule: React.FC<StaffDataModuleProps> = ({
                         <button
                           type="button"
                           aria-label={`Hapus pegawai ${s.nama}`}
-                          onClick={() => onDeleteStaff(s.id)}
+                          onClick={() => setPendingDelete(s)}
                           className="p-1.5 text-slate-400 hover:text-red-700 rounded cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -403,6 +408,29 @@ export const StaffDataModule: React.FC<StaffDataModuleProps> = ({
           </table>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title="Hapus Data Pegawai?"
+        message={
+          pendingDelete
+            ? `Data pegawai ${pendingDelete.nama} (${pendingDelete.jabatan}) akan dihapus dari database sekolah.`
+            : ''
+        }
+        confirmLabel="Hapus Pegawai"
+        busy={deleting}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          setDeleting(true);
+          try {
+            await onDeleteStaff(pendingDelete.id);
+            setPendingDelete(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </div>
   );
 };

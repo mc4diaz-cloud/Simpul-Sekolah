@@ -32,7 +32,7 @@ describe('githubReleaseResolver', () => {
     expect(isAllowedGitHubDownloadUrl('https://evil.example.com/assets.zip')).toBe(false);
   });
 
-  it('uses direct CDN URL for public repos and server proxy URL for private repos with token', async () => {
+  it('resolves public repository release assets directly from GitHub CDN without requiring any token', async () => {
     const publicFetch = (async (url: string) => {
       if (url.endsWith('/releases/latest')) {
         return new Response(
@@ -63,50 +63,17 @@ describe('githubReleaseResolver', () => {
     expect(publicResult.directGitHubDownload).toBe(true);
     expect(publicResult.downloadUrl).toContain('https://github.com/mc4diaz-cloud/Simpul-Sekolah/releases/download/');
 
-    const privateFetch = (async (url: string) => {
-      if (url.endsWith('/releases/latest')) {
-        return new Response(
-          JSON.stringify({
-            tag_name: 'v1.0.1',
-            assets: [
-              {
-                name: 'simpul-sekolah-source-and-assets.zip',
-                size: 51200,
-                url: 'https://api.github.com/repos/mc4diaz-cloud/Simpul-Sekolah/releases/assets/88',
-                browser_download_url:
-                  'https://github.com/mc4diaz-cloud/Simpul-Sekolah/releases/download/v1.0.1/simpul-sekolah-source-and-assets.zip',
-              },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-      return new Response(JSON.stringify({ private: true }), { status: 200 });
-    }) as unknown as typeof fetch;
-
-    const privateResult = await resolveGitHubReleaseAssets({
-      envRepo: 'mc4diaz-cloud/Simpul-Sekolah',
-      githubToken: 'ghp_server_only_secret',
-      fetchImpl: privateFetch,
-    });
-    expect(privateResult.available).toBe(true);
-    expect(privateResult.directGitHubDownload).toBe(false);
-    expect(privateResult.downloadUrl).toBe(
-      '/api/github/release-download?repo=mc4diaz-cloud%2FSimpul-Sekolah&tag=v1.0.1'
-    );
-
     const streamTarget = await resolveGitHubDownloadTarget({
       repoInput: 'mc4diaz-cloud/Simpul-Sekolah',
-      githubToken: 'ghp_server_only_secret',
-      fetchImpl: privateFetch,
+      fetchImpl: publicFetch,
     });
     expect(streamTarget?.fetchUrl).toBe(
-      'https://api.github.com/repos/mc4diaz-cloud/Simpul-Sekolah/releases/assets/88'
+      'https://api.github.com/repos/mc4diaz-cloud/Simpul-Sekolah/releases/assets/99'
     );
-    expect(streamTarget?.headers.Authorization).toBe('Bearer ghp_server_only_secret');
+    expect(streamTarget?.headers.Authorization).toBeUndefined();
   });
 
-  it('returns available=false cleanly when no release exists or repo is private without token', async () => {
+  it('returns available=false cleanly when no release exists or repository is inaccessible', async () => {
     const noReleaseFetch = (async (url: string) => {
       if (url.endsWith('/releases/latest')) {
         return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });

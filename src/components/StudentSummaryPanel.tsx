@@ -18,6 +18,7 @@ import {
   type SummaryDimension,
 } from '../utils/studentSummary';
 import { exportToExcel } from '../utils/exportEngine';
+import { ModalSelect } from './ui/ModalSelect';
 
 interface StudentSummaryPanelProps {
   students: Student[];
@@ -273,29 +274,33 @@ export const StudentSummaryPanel: React.FC<StudentSummaryPanelProps> = ({
               Jenjang & Pengelompokan
             </label>
             <div className="grid grid-cols-2 gap-1.5">
-              <select
+              <ModalSelect
                 id="sum-jenjang"
+                modalTitle="Pilih Jenjang Pendidikan"
                 value={jenjang}
-                onChange={(e) => {
-                  setJenjang(e.target.value as JenjangType);
+                triggerSize="sm"
+                onChange={(val) => {
+                  setJenjang(val as JenjangType);
                   setTingkatFilter('ALL');
                 }}
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-              >
-                <option value="SD">SD (1–6)</option>
-                <option value="SMP">SMP (VII–IX)</option>
-                <option value="SMA">SMA (X–XII)</option>
-                <option value="SMK">SMK (X–XII)</option>
-              </select>
-              <select
-                aria-label="Kelompokkan berdasarkan"
+                options={[
+                  { value: 'SD', label: 'SD (1–6)' },
+                  { value: 'SMP', label: 'SMP (VII–IX)' },
+                  { value: 'SMA', label: 'SMA (X–XII)' },
+                  { value: 'SMK', label: 'SMK (X–XII)' },
+                ]}
+              />
+              <ModalSelect
+                ariaLabel="Kelompokkan berdasarkan"
+                modalTitle="Kelompokkan Data"
                 value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value as 'tingkat' | 'rombel')}
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-              >
-                <option value="tingkat">Per Tingkat</option>
-                <option value="rombel">Per Rombel</option>
-              </select>
+                triggerSize="sm"
+                onChange={(val) => setGroupBy(val as 'tingkat' | 'rombel')}
+                options={[
+                  { value: 'tingkat', label: 'Per Tingkat' },
+                  { value: 'rombel', label: 'Per Rombel' },
+                ]}
+              />
             </div>
           </div>
 
@@ -312,17 +317,27 @@ export const StudentSummaryPanel: React.FC<StudentSummaryPanelProps> = ({
                 placeholder="Denpasar / Badung / Bali"
                 className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
               />
-              <select
-                aria-label="Sumber deteksi wilayah"
+              <ModalSelect
+                ariaLabel="Sumber deteksi wilayah"
+                modalTitle="Pilih Sumber Deteksi Wilayah"
                 value={regionSourceMode}
-                onChange={(e) =>
-                  setRegionSourceMode(e.target.value as 'nik_dan_alamat' | 'alamat_saja')
+                triggerSize="sm"
+                onChange={(val) =>
+                  setRegionSourceMode(val as 'nik_dan_alamat' | 'alamat_saja')
                 }
-                className="px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-              >
-                <option value="nik_dan_alamat">NIK (KK) & Alamat</option>
-                <option value="alamat_saja">Alamat Saja</option>
-              </select>
+                options={[
+                  {
+                    value: 'nik_dan_alamat',
+                    label: 'NIK (KK) & Alamat',
+                    description: 'Mendeteksi kode wilayah dari NIK dan teks alamat.',
+                  },
+                  {
+                    value: 'alamat_saja',
+                    label: 'Alamat Saja',
+                    description: 'Hanya mencocokkan kata kunci pada alamat domisili.',
+                  },
+                ]}
+              />
             </div>
           </div>
 
@@ -368,16 +383,18 @@ export const StudentSummaryPanel: React.FC<StudentSummaryPanelProps> = ({
                 placeholder="Kata kunci..."
                 className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
               />
-              <select
-                aria-label="Filter wilayah siswa"
+              <ModalSelect
+                ariaLabel="Filter wilayah siswa"
+                modalTitle="Pilih Filter Wilayah Siswa"
                 value={regionFilter}
-                onChange={(e) => setRegionFilter(e.target.value as 'ALL' | 'target' | 'outside')}
-                className="px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
-              >
-                <option value="ALL">Semua Wilayah</option>
-                <option value="target">KK {regionLabel}</option>
-                <option value="outside">Luar {regionLabel}</option>
-              </select>
+                triggerSize="sm"
+                onChange={(val) => setRegionFilter(val as 'ALL' | 'target' | 'outside')}
+                options={[
+                  { value: 'ALL', label: 'Semua Wilayah' },
+                  { value: 'target', label: `KK ${regionLabel}` },
+                  { value: 'outside', label: `Luar ${regionLabel}` },
+                ]}
+              />
             </div>
           </div>
         </div>
@@ -385,34 +402,40 @@ export const StudentSummaryPanel: React.FC<StudentSummaryPanelProps> = ({
         {/* Secondary Micro Filter Row */}
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5">
               <span>Tingkat:</span>
-              <select
-                value={tingkatFilter}
-                onChange={(e) => setTingkatFilter(e.target.value)}
-                className="px-2 py-1 bg-white border border-slate-300 rounded text-xs"
-              >
-                <option value="ALL">Semua Tingkat</option>
-                {availableGrades.map(([val, lbl]) => (
-                  <option key={val} value={val}>
-                    {lbl}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <div className="w-36">
+                <ModalSelect
+                  ariaLabel="Filter tingkat kelas"
+                  modalTitle="Pilih Filter Tingkat"
+                  value={tingkatFilter}
+                  triggerSize="sm"
+                  onChange={setTingkatFilter}
+                  options={[
+                    { value: 'ALL', label: 'Semua Tingkat' },
+                    ...availableGrades.map(([val, lbl]) => ({ value: val, label: lbl })),
+                  ]}
+                />
+              </div>
+            </div>
 
-            <label className="inline-flex items-center gap-1.5">
+            <div className="inline-flex items-center gap-1.5">
               <span>Jenis Kelamin:</span>
-              <select
-                value={genderFilter}
-                onChange={(e) => setGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
-                className="px-2 py-1 bg-white border border-slate-300 rounded text-xs"
-              >
-                <option value="ALL">Laki-laki & Perempuan</option>
-                <option value="L">Hanya Laki-laki (L)</option>
-                <option value="P">Hanya Perempuan (P)</option>
-              </select>
-            </label>
+              <div className="w-44">
+                <ModalSelect
+                  ariaLabel="Filter jenis kelamin"
+                  modalTitle="Pilih Jenis Kelamin"
+                  value={genderFilter}
+                  triggerSize="sm"
+                  onChange={(val) => setGenderFilter(val as 'ALL' | 'L' | 'P')}
+                  options={[
+                    { value: 'ALL', label: 'Laki-laki & Perempuan' },
+                    { value: 'L', label: 'Hanya Laki-laki (L)' },
+                    { value: 'P', label: 'Hanya Perempuan (P)' },
+                  ]}
+                />
+              </div>
+            </div>
 
             {groupBy === 'tingkat' && (
               <label className="inline-flex items-center gap-1.5 cursor-pointer">

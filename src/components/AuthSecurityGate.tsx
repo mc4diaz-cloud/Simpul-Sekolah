@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldAlert, ShieldCheck, MapPin, Lock, KeyRound, Mail, Ban, RefreshCw, User, UserPlus, ArrowLeft } from 'lucide-react';
 import type { UserLocation, UserRole } from '../types/school';
+import { ModalDialog } from './ui/ModalDialog';
 
 export interface AuthenticatedSession {
   token: string;
@@ -734,27 +735,39 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
                 />
               </div>
 
-              {unregisteredAccount && (
-                <div
-                  role="status"
-                  className="p-3.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2.5"
-                >
-                  <div className="font-semibold text-sm text-amber-900">
-                    Akun Tidak Terdaftar di Database
-                  </div>
-                  <p className="leading-relaxed text-amber-900">
-                    {unregisteredAccount.message}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => openRegisterView(unregisteredAccount.identifier)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-900 text-white text-xs font-semibold rounded-md hover:bg-amber-800 transition-colors cursor-pointer"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    Buat Akun Baru Sekarang
-                  </button>
-                </div>
-              )}
+              <ModalDialog
+                open={Boolean(unregisteredAccount)}
+                onClose={() => setUnregisteredAccount(null)}
+                title="Akun Belum Terdaftar"
+                subtitle="Periksa kembali alamat email/ID atau buat akun baru."
+                icon={<UserPlus className="w-4 h-4 text-amber-700" />}
+                size="sm"
+                footer={
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setUnregisteredAccount(null)}
+                      className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer transition-colors"
+                    >
+                      Tutup
+                    </button>
+                    {unregisteredAccount && (
+                      <button
+                        type="button"
+                        onClick={() => openRegisterView(unregisteredAccount.identifier)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-900 text-white text-xs font-semibold rounded-lg hover:bg-blue-800 transition-colors cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Buat Akun Baru Sekarang
+                      </button>
+                    )}
+                  </>
+                }
+              >
+                <p className="text-sm text-slate-700 leading-relaxed">
+                  {unregisteredAccount?.message}
+                </p>
+              </ModalDialog>
 
               {errorMsg && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">

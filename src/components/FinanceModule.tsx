@@ -16,6 +16,7 @@ import { ExcelImportButton } from './ExcelImportButton';
 import { parseFinanceExcelRows, type ImportedFinanceRow } from '../utils/importEngine';
 import { evaluateBosExpense } from '../utils/bosCompliance';
 import { BosCompliancePanel } from './BosCompliancePanel';
+import { ModalSelect } from './ui/ModalSelect';
 
 interface FinanceModuleProps {
   finance: FinanceEntry[];
@@ -196,15 +197,19 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <select
-                aria-label="Pilih ukuran kertas PDF keuangan"
-                value={paperSize}
-                onChange={(e) => setPaperSize(e.target.value as PaperSize)}
-                className="px-2.5 py-2 text-xs border border-slate-300 rounded-lg"
-              >
-                <option value="A4">Kertas A4</option>
-                <option value="F4">Kertas F4</option>
-              </select>
+              <div className="w-32">
+                <ModalSelect
+                  ariaLabel="Pilih ukuran kertas PDF keuangan"
+                  modalTitle="Pilih Ukuran Kertas PDF"
+                  value={paperSize}
+                  triggerSize="sm"
+                  onChange={(val) => setPaperSize(val as PaperSize)}
+                  options={[
+                    { value: 'A4', label: 'Kertas A4', description: '210 × 297 mm' },
+                    { value: 'F4', label: 'Kertas F4', description: '215 × 330 mm' },
+                  ]}
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => exportFinanceReportToPDF(finance, school, paperSize)}
@@ -264,27 +269,29 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Jenis Transaksi
                 </label>
-                <select
+                <ModalSelect
+                  modalTitle="Pilih Jenis Transaksi"
                   value={jenis}
-                  onChange={(e) => setJenis(e.target.value as FinanceEntry['jenis'])}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  <option value="Penerimaan">Penerimaan</option>
-                  <option value="Pengeluaran">Pengeluaran</option>
-                </select>
+                  onChange={(val) => setJenis(val as FinanceEntry['jenis'])}
+                  options={[
+                    { value: 'Penerimaan', label: 'Penerimaan', description: 'Dana masuk ke kas sekolah.' },
+                    { value: 'Pengeluaran', label: 'Pengeluaran', description: 'Belanja operasional atau kegiatan.' },
+                  ]}
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Sumber Dana</label>
-                <select
+                <ModalSelect
+                  modalTitle="Pilih Sumber Dana"
                   value={sumberDana}
-                  onChange={(e) => setSumberDana(e.target.value as FinanceEntry['sumberDana'])}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  <option value="BOS Reguler">BOS Reguler</option>
-                  <option value="BOS Kinerja">BOS Kinerja</option>
-                  <option value="APBD">APBD</option>
-                  <option value="Komite Sekolah">Komite Sekolah</option>
-                </select>
+                  onChange={(val) => setSumberDana(val as FinanceEntry['sumberDana'])}
+                  options={[
+                    { value: 'BOS Reguler', label: 'BOS Reguler' },
+                    { value: 'BOS Kinerja', label: 'BOS Kinerja' },
+                    { value: 'APBD', label: 'APBD' },
+                    { value: 'Komite Sekolah', label: 'Komite Sekolah' },
+                  ]}
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">

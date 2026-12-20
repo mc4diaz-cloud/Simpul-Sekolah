@@ -14,6 +14,8 @@ import { CloudinaryPhotoUploader } from './CloudinaryPhotoUploader';
 import { StudentSummaryPanel } from './StudentSummaryPanel';
 import { ExcelImportButton } from './ExcelImportButton';
 import { parseStudentExcelRows, type ImportedStudentRow } from '../utils/importEngine';
+import { ModalSelect } from './ui/ModalSelect';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface StudentDataModuleProps {
   students: Student[];
@@ -61,6 +63,8 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
   const [teleponWali, setTeleponWali] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const canEdit = role === 'admin' || role === 'operator';
 
@@ -315,14 +319,15 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Jenis Kelamin</label>
-                <select
+                <ModalSelect
+                  modalTitle="Pilih Jenis Kelamin"
                   value={jenisKelamin}
-                  onChange={(e) => setJenisKelamin(e.target.value as 'L' | 'P')}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  <option value="L">Laki-laki</option>
-                  <option value="P">Perempuan</option>
-                </select>
+                  onChange={(val) => setJenisKelamin(val as 'L' | 'P')}
+                  options={[
+                    { value: 'L', label: 'Laki-laki' },
+                    { value: 'P', label: 'Perempuan' },
+                  ]}
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Rombel</label>
@@ -508,7 +513,7 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
                           <button
                             type="button"
                             aria-label={`Hapus siswa ${s.nama}`}
-                            onClick={() => onDeleteStudent(s.id)}
+                            onClick={() => setPendingDelete(s)}
                             className="p-1.5 text-slate-400 hover:text-red-700 rounded cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -525,6 +530,29 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
       </div>
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title="Hapus Data Siswa?"
+        message={
+          pendingDelete
+            ? `Data siswa ${pendingDelete.nama} (NISN ${pendingDelete.nisn}) akan dihapus dari database sekolah.`
+            : ''
+        }
+        confirmLabel="Hapus Siswa"
+        busy={deleting}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          setDeleting(true);
+          try {
+            await onDeleteStudent(pendingDelete.id);
+            setPendingDelete(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </div>
   );
 };

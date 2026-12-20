@@ -7,6 +7,7 @@ import type {
   WeeklyReportRecord,
 } from '../types/school';
 import { sanitizeExternalUrl } from '../utils/schoolLogic';
+import { ModalSelect } from './ui/ModalSelect';
 
 interface AdminMonitorModuleProps {
   auditLogs: AuditLogEntry[];
@@ -292,16 +293,34 @@ export const AdminMonitorModule: React.FC<AdminMonitorModuleProps> = ({
             placeholder="Email Google"
             className="px-3 py-2 text-xs border border-slate-300 rounded-lg"
           />
-          <select
+          <ModalSelect
+            modalTitle="Pilih Peran Pengguna Baru"
             value={newRole}
-            onChange={(e) => setNewRole(e.target.value as UserRole)}
-            className="px-3 py-2 text-xs border border-slate-300 rounded-lg"
-          >
-            <option value="operator">Operator Dapodik / TU</option>
-            <option value="bendahara">Bendahara Sekolah</option>
-            <option value="guru">Guru / Wali Kelas</option>
-            <option value="admin">Admin / Kepala Sekolah</option>
-          </select>
+            triggerSize="sm"
+            onChange={(val) => setNewRole(val as UserRole)}
+            options={[
+              {
+                value: 'operator',
+                label: 'Operator Dapodik / TU',
+                description: 'Mengelola data siswa, pegawai, surat, dan inventaris.',
+              },
+              {
+                value: 'bendahara',
+                label: 'Bendahara Sekolah',
+                description: 'Mengelola transaksi keuangan, BOS, dan inventaris.',
+              },
+              {
+                value: 'guru',
+                label: 'Guru / Wali Kelas',
+                description: 'Akses terbatas tanpa buku kas keuangan sekolah.',
+              },
+              {
+                value: 'admin',
+                label: 'Admin / Kepala Sekolah',
+                description: 'Akses penuh termasuk monitor keamanan dan persetujuan.',
+              },
+            ]}
+          />
           <input
             type="password"
             value={newPass}
@@ -326,17 +345,22 @@ export const AdminMonitorModule: React.FC<AdminMonitorModuleProps> = ({
                 <div className="text-xs font-mono text-slate-500">{u.email}</div>
               </div>
               <div className="flex items-center gap-2.5">
-                <select
-                  aria-label={`Peran untuk ${u.email}`}
-                  value={u.role}
-                  onChange={(e) => onUpdateUserRole(u.id, e.target.value as UserRole, u.active)}
-                  className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
-                >
-                  <option value="admin">Admin</option>
-                  <option value="operator">Operator</option>
-                  <option value="bendahara">Bendahara</option>
-                  <option value="guru">Guru</option>
-                </select>
+                <div className="w-32">
+                  <ModalSelect
+                    ariaLabel={`Peran untuk ${u.email}`}
+                    modalTitle={`Ubah Peran: ${u.name}`}
+                    modalSubtitle={u.email}
+                    value={u.role}
+                    triggerSize="sm"
+                    onChange={(val) => onUpdateUserRole(u.id, val as UserRole, u.active)}
+                    options={[
+                      { value: 'admin', label: 'Admin' },
+                      { value: 'operator', label: 'Operator' },
+                      { value: 'bendahara', label: 'Bendahara' },
+                      { value: 'guru', label: 'Guru' },
+                    ]}
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => onUpdateUserRole(u.id, u.role, !u.active)}

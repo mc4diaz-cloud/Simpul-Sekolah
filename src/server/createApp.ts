@@ -479,7 +479,6 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       repoInput: req.query.repo,
       schoolRepoUrl: dbState.school.githubRepoUrl,
       envRepo: process.env.VITE_GITHUB_REPO,
-      githubToken: process.env.GITHUB_TOKEN,
     });
     res.json(result);
   });
@@ -490,7 +489,6 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       repoInput: req.query.repo,
       schoolRepoUrl: dbState.school.githubRepoUrl,
       envRepo: process.env.VITE_GITHUB_REPO,
-      githubToken: process.env.GITHUB_TOKEN,
     });
     if (!target || !isAllowedGitHubDownloadUrl(target.fetchUrl)) {
       res.status(404).json({ error: 'Paket rilis GitHub belum tersedia untuk diunduh.' });
