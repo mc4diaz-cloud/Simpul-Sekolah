@@ -2,12 +2,24 @@ import React, { useState } from 'react';
 import { Building2, Save, CheckCircle2, Download } from 'lucide-react';
 import type { SchoolProfile, UserRole } from '../types/school';
 import { CloudinaryPhotoUploader } from './CloudinaryPhotoUploader';
-import { sanitizeExternalUrl } from '../utils/schoolLogic';
+import {
+  runAutoDownloadOnFirstAccess,
+  type GitHubAutoDownloadRecord,
+  type GitHubReleaseAssetInfo,
+} from '../utils/githubAssetSync';
 
 interface SchoolDataModuleProps {
   school: SchoolProfile;
   role: UserRole;
   authToken: string;
+  githubSyncStatus?: {
+    info: GitHubReleaseAssetInfo | null;
+    record: GitHubAutoDownloadRecord | null;
+  };
+  onGitHubSyncUpdated?: (next: {
+    info: GitHubReleaseAssetInfo | null;
+    record: GitHubAutoDownloadRecord | null;
+  }) => void;
   onSaveSchool: (updated: SchoolProfile) => Promise<void>;
 }
 
@@ -15,12 +27,39 @@ export const SchoolDataModule: React.FC<SchoolDataModuleProps> = ({
   school,
   role,
   authToken,
+  githubSyncStatus,
+  onGitHubSyncUpdated,
   onSaveSchool,
 }) => {
   const [form, setForm] = useState<SchoolProfile>(school);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [downloadingGitHub, setDownloadingGitHub] = useState(false);
+  const [githubNote, setGithubNote] = useState<string | null>(null);
   const canEdit = role === 'admin' || role === 'operator';
+
+  const repoInputValue = form.githubRepoUrl || import.meta.env.VITE_GITHUB_REPO || '';
+
+  const handleManualRedownload = async () => {
+    setDownloadingGitHub(true);
+    setGithubNote(null);
+    try {
+      const res = await runAutoDownloadOnFirstAccess({
+        repoOverride: repoInputValue,
+        forceDownload: true,
+      });
+      onGitHubSyncUpdated?.({ info: res.info, record: res.record });
+      if (res.triggered) {
+        setGithubNote(`Mengunduh ${res.info.assetName || 'paket aset'} (${res.info.tagName || 'latest'}) dari GitHub.`);
+      } else {
+        setGithubNote(res.info.reason || 'Paket rilis GitHub belum tersedia untuk diunduh.');
+      }
+    } catch {
+      setGithubNote('Gagal menghubungi layanan rilis GitHub.');
+    } finally {
+      setDownloadingGitHub(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,31 +255,39 @@ export const SchoolDataModule: React.FC<SchoolDataModuleProps> = ({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Repositori GitHub (Unduh Aset & Rilis Hemat Kuota)
+              Repositori GitHub (Unduh Otomatis Aset & Rilis Hemat Kuota)
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 disabled={!canEdit}
-                value={form.githubRepoUrl || import.meta.env.VITE_GITHUB_REPO || ''}
+                value={repoInputValue}
                 onChange={(e) => setForm({ ...form, githubRepoUrl: e.target.value })}
                 placeholder="owner/simpul-sekolah"
                 className="flex-1 px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
               />
-              {(form.githubRepoUrl || import.meta.env.VITE_GITHUB_REPO) && (
-                <a
-                  href={sanitizeExternalUrl(
-                    `https://github.com/${(form.githubRepoUrl || import.meta.env.VITE_GITHUB_REPO || '').replace(/^https?:\/\/github\.com\//, '')}/releases/latest`
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              {repoInputValue && (
+                <button
+                  type="button"
+                  disabled={downloadingGitHub}
+                  onClick={handleManualRedownload}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer disabled:opacity-60"
                 >
                   <Download className="w-3.5 h-3.5 text-blue-900" />
-                  Unduh Rilis GitHub
-                </a>
+                  {downloadingGitHub ? 'Memeriksa...' : 'Unduh Ulang Aset'}
+                </button>
               )}
             </div>
+            <p className="mt-1.5 text-[11px] text-slate-600 leading-relaxed">
+              {githubNote
+                ? githubNote
+                : githubSyncStatus?.record
+                  ? `Aset rilis (${githubSyncStatus.record.tagName}) sudah diunduh otomatis saat akses pertama pada ${new Date(githubSyncStatus.record.downloadedAt).toLocaleString('id-ID')}.`
+                  : githubSyncStatus?.info?.configured && !githubSyncStatus.info.available
+                    ? githubSyncStatus.info.reason ||
+                      'Unduhan otomatis aktif, menunggu rilis GitHub tersedia.'
+                    : 'Pengguna yang baru pertama kali membuka web app akan mengunduh paket rilis & aset dari GitHub secara otomatis.'}
+            </p>
           </div>
 
           {canEdit && (

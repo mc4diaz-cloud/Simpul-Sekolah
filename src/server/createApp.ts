@@ -40,6 +40,11 @@ import {
   writeEncryptedReadCacheTurso,
 } from './storage/tursoCache.ts';
 import { isCloudinaryConfigured, signCloudinaryUpload } from './storage/cloudinarySigner.ts';
+import {
+  isAllowedGitHubDownloadUrl,
+  resolveGitHubDownloadTarget,
+  resolveGitHubReleaseAssets,
+} from './storage/githubReleaseResolver.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const VAULT_FILE = path.join(DATA_DIR, 'vault.enc.json');
@@ -466,6 +471,62 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       googleClientIdConfigured: Boolean(process.env.VITE_GOOGLE_CLIENT_ID),
       accountsHint: [],
     });
+  });
+
+  app.get('/api/github/release-assets', async (req, res) => {
+    await ensureHydrated();
+    const result = await resolveGitHubReleaseAssets({
+      repoInput: req.query.repo,
+      schoolRepoUrl: dbState.school.githubRepoUrl,
+      envRepo: process.env.VITE_GITHUB_REPO,
+      githubToken: process.env.GITHUB_TOKEN,
+    });
+    res.json(result);
+  });
+
+  app.get('/api/github/release-download', async (req, res) => {
+    await ensureHydrated();
+    const target = await resolveGitHubDownloadTarget({
+      repoInput: req.query.repo,
+      schoolRepoUrl: dbState.school.githubRepoUrl,
+      envRepo: process.env.VITE_GITHUB_REPO,
+      githubToken: process.env.GITHUB_TOKEN,
+    });
+    if (!target || !isAllowedGitHubDownloadUrl(target.fetchUrl)) {
+      res.status(404).json({ error: 'Paket rilis GitHub belum tersedia untuk diunduh.' });
+      return;
+    }
+
+    try {
+      let upstream = await fetch(target.fetchUrl, {
+        headers: target.headers,
+        redirect: 'manual',
+      });
+
+      if (upstream.status >= 300 && upstream.status < 400) {
+        const location = upstream.headers.get('location') || '';
+        if (!isAllowedGitHubDownloadUrl(location)) {
+          res.status(502).json({ error: 'URL pengalihan rilis GitHub tidak diizinkan.' });
+          return;
+        }
+        // Signed GitHub release CDN URLs must be fetched without the Authorization header
+        upstream = await fetch(location, { redirect: 'manual' });
+      }
+
+      if (!upstream.ok || !upstream.body) {
+        res.status(502).json({ error: 'Gagal mengunduh berkas rilis dari GitHub.' });
+        return;
+      }
+
+      const safeName = target.filename.replace(/[^A-Za-z0-9._-]/g, '_') || 'simpul-sekolah-assets.zip';
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      const arrayBuf = await upstream.arrayBuffer();
+      res.send(Buffer.from(arrayBuf));
+    } catch {
+      res.status(502).json({ error: 'Koneksi ke server rilis GitHub gagal.' });
+    }
   });
 
   app.post('/api/auth/claim-admin', async (req, res) => {

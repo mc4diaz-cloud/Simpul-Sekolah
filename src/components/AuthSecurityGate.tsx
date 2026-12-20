@@ -40,12 +40,68 @@ interface AuthSecurityGateProps {
   onAuthenticated: (session: AuthenticatedSession) => void;
 }
 
+const LOCATION_CONSENT_KEY = 'simpul_sekolah_location_consent_v1';
+
+interface SavedLocationConsent {
+  granted: true;
+  grantedAt: string;
+  lastLocation?: UserLocation;
+}
+
+function readSavedLocationConsent(): SavedLocationConsent | null {
+  try {
+    const raw = window.localStorage.getItem(LOCATION_CONSENT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedLocationConsent>;
+    if (parsed && parsed.granted === true) {
+      return {
+        granted: true,
+        grantedAt: typeof parsed.grantedAt === 'string' ? parsed.grantedAt : new Date().toISOString(),
+        lastLocation:
+          parsed.lastLocation &&
+          typeof parsed.lastLocation.latitude === 'number' &&
+          typeof parsed.lastLocation.longitude === 'number'
+            ? parsed.lastLocation
+            : undefined,
+      };
+    }
+  } catch {
+    // Ignore storage read errors (e.g. private mode restrictions)
+  }
+  return null;
+}
+
+function writeSavedLocationConsent(loc: UserLocation): void {
+  try {
+    const payload: SavedLocationConsent = {
+      granted: true,
+      grantedAt: new Date().toISOString(),
+      lastLocation: loc,
+    };
+    window.localStorage.setItem(LOCATION_CONSENT_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function clearSavedLocationConsent(): void {
+  try {
+    window.localStorage.removeItem(LOCATION_CONSENT_KEY);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
 export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthenticated }) => {
   const [bootstrap, setBootstrap] = useState<BootstrapStatus | null>(null);
   const [identifier, setIdentifier] = useState('mc4diaz@gmail.com');
   const [passcode, setPasscode] = useState('');
-  const [location, setLocation] = useState<UserLocation | null>(null);
-  const [locStatus, setLocStatus] = useState<'idle' | 'requesting' | 'granted' | 'denied'>('idle');
+  const [location, setLocation] = useState<UserLocation | null>(
+    () => readSavedLocationConsent()?.lastLocation ?? null
+  );
+  const [locStatus, setLocStatus] = useState<'idle' | 'requesting' | 'granted' | 'denied'>(() =>
+    readSavedLocationConsent()?.lastLocation ? 'granted' : 'idle'
+  );
   const [blockedReason, setBlockedReason] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -79,6 +135,119 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
       .catch(() => setErrorMsg('Gagal menghubungi server keamanan.'));
   }, []);
 
+  // Restore saved location consent so returning users do not see the consent screen repeatedly
+  useEffect(() => {
+    const saved = readSavedLocationConsent();
+    if (!saved) return;
+
+    let cancelled = false;
+    let permStatusRef: PermissionStatus | null = null;
+
+    const refreshLocationSilently = () => {
+      if (!navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (cancelled) return;
+          const freshLoc: UserLocation = {
+            latitude: Number(pos.coords.latitude.toFixed(6)),
+            longitude: Number(pos.coords.longitude.toFixed(6)),
+            accuracy: Math.round(pos.coords.accuracy || 25),
+            cityHint: 'Terdeteksi via GPS / Peramban',
+            capturedAt: new Date().toISOString(),
+          };
+          setLocation(freshLoc);
+          setLocStatus('granted');
+          writeSavedLocationConsent(freshLoc);
+        },
+        (err) => {
+          if (cancelled) return;
+          if (err.code === err.PERMISSION_DENIED) {
+            clearSavedLocationConsent();
+            setLocation(null);
+            setLocStatus('denied');
+            setBlockedReason(
+              'Izin berbagi lokasi telah dicabut di peramban. Setujui kembali akses lokasi untuk masuk.'
+            );
+          } else if (saved.lastLocation) {
+            // Keep previously consented location if GPS lookup merely timed out
+            setLocation(saved.lastLocation);
+            setLocStatus('granted');
+          } else {
+            setLocStatus('idle');
+          }
+        },
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+      );
+    };
+
+    const initCheck = async () => {
+      if (navigator.permissions?.query) {
+        try {
+          const status = await navigator.permissions.query({ name: 'geolocation' });
+          if (cancelled) return;
+          permStatusRef = status;
+
+          status.onchange = () => {
+            if (cancelled) return;
+            if (status.state !== 'granted') {
+              clearSavedLocationConsent();
+              setLocation(null);
+              setLocStatus(status.state === 'denied' ? 'denied' : 'idle');
+              if (status.state === 'denied') {
+                setBlockedReason(
+                  'Izin berbagi lokasi telah dicabut di peramban. Setujui kembali akses lokasi untuk masuk.'
+                );
+              }
+            }
+          };
+
+          if (status.state === 'denied') {
+            clearSavedLocationConsent();
+            setLocation(null);
+            setLocStatus('denied');
+            setBlockedReason(
+              'Izin berbagi lokasi telah dicabut di peramban. Setujui kembali akses lokasi untuk masuk.'
+            );
+            return;
+          }
+
+          if (status.state === 'prompt') {
+            // Browser no longer holds persistent permission — clear stale consent flag
+            clearSavedLocationConsent();
+            setLocation(null);
+            setLocStatus('idle');
+            return;
+          }
+
+          // Permission is still granted in the browser
+          if (saved.lastLocation) {
+            setLocation(saved.lastLocation);
+            setLocStatus('granted');
+          }
+          refreshLocationSilently();
+          return;
+        } catch {
+          // Permissions API unavailable for geolocation — fall back to saved consent + silent refresh
+        }
+      }
+
+      if (saved.lastLocation) {
+        setLocation(saved.lastLocation);
+        setLocStatus('granted');
+      }
+      refreshLocationSilently();
+    };
+
+    void initCheck();
+
+    return () => {
+      cancelled = true;
+      if (permStatusRef) {
+        permStatusRef.onchange = null;
+      }
+    };
+  }, []);
+
   const reportBlocked = async (reason: string) => {
     setBlockedReason(reason);
     try {
@@ -96,6 +265,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
     setErrorMsg(null);
     setLocStatus('requesting');
     if (!navigator.geolocation) {
+      clearSavedLocationConsent();
       setLocStatus('denied');
       reportBlocked('Perangkat atau peramban tidak mendukung pelacakan lokasi GPS.');
       return;
@@ -103,16 +273,19 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLocation({
+        const captured: UserLocation = {
           latitude: Number(pos.coords.latitude.toFixed(6)),
           longitude: Number(pos.coords.longitude.toFixed(6)),
           accuracy: Math.round(pos.coords.accuracy || 25),
           cityHint: 'Terdeteksi via GPS / Peramban',
           capturedAt: new Date().toISOString(),
-        });
+        };
+        writeSavedLocationConsent(captured);
+        setLocation(captured);
         setLocStatus('granted');
       },
       (err) => {
+        clearSavedLocationConsent();
         setLocStatus('denied');
         const lowerMsg = (err.message || '').toLowerCase();
         let msg = 'Gagal memperoleh lokasi perangkat.';
@@ -132,6 +305,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
   };
 
   const handleRefuseLocation = () => {
+    clearSavedLocationConsent();
     setLocStatus('denied');
     setLocation(null);
     reportBlocked('Pengguna menolak persetujuan berbagi lokasi, login, dan pencatatan aktivitas.');

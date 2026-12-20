@@ -37,6 +37,12 @@ import { FinanceModule } from './components/FinanceModule';
 import { AdminMonitorModule } from './components/AdminMonitorModule';
 import { QuickSearchPalette } from './components/QuickSearchPalette';
 import { encryptPayloadAES256 } from './utils/cryptoEngine';
+import {
+  readGitHubAutoDownloadRecord,
+  runAutoDownloadOnFirstAccess,
+  type GitHubAutoDownloadRecord,
+  type GitHubReleaseAssetInfo,
+} from './utils/githubAssetSync';
 
 export default function App() {
   const [session, setSession] = useState<AuthenticatedSession | null>(null);
@@ -48,11 +54,18 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sseConnected, setSseConnected] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [githubSyncStatus, setGithubSyncStatus] = useState<{
+    info: GitHubReleaseAssetInfo | null;
+    record: GitHubAutoDownloadRecord | null;
+  }>(() => ({
+    info: null,
+    record: typeof window !== 'undefined' ? readGitHubAutoDownloadRecord() : null,
+  }));
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3500);
-  };
+  }, []);
 
   const apiFetch = useCallback(
     async (url: string, options?: RequestInit) => {
@@ -139,13 +152,47 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [session]);
 
+  // Automatically download GitHub Release assets on a user's first access to the web app
+  useEffect(() => {
+    let active = true;
+    const configuredRepo = data?.school?.githubRepoUrl || import.meta.env.VITE_GITHUB_REPO || null;
+    runAutoDownloadOnFirstAccess({ repoOverride: configuredRepo })
+      .then((res) => {
+        if (!active) return;
+        setGithubSyncStatus({ info: res.info, record: res.record });
+        if (res.triggered) {
+          showToast(
+            `Aset rilis (${res.info.tagName || 'latest'}) diunduh otomatis dari GitHub.`
+          );
+        }
+      })
+      .catch(() => {
+        // Non-blocking background asset sync
+      });
+    return () => {
+      active = false;
+    };
+  }, [data?.school?.githubRepoUrl, showToast]);
+
   const pendingApprovalsCount = useMemo(
     () => data?.letters.filter((l) => l.status === 'Menunggu Persetujuan').length || 0,
     [data]
   );
 
   if (!session) {
-    return <AuthSecurityGate onAuthenticated={setSession} />;
+    return (
+      <>
+        <AuthSecurityGate onAuthenticated={setSession} />
+        {toastMsg && (
+          <div
+            role="status"
+            className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg"
+          >
+            {toastMsg}
+          </div>
+        )}
+      </>
+    );
   }
 
   const navItems = [
@@ -544,6 +591,8 @@ export default function App() {
                   school={data.school}
                   role={session.user.role}
                   authToken={session.token}
+                  githubSyncStatus={githubSyncStatus}
+                  onGitHubSyncUpdated={setGithubSyncStatus}
                   onSaveSchool={handleSaveSchool}
                 />
               )}
