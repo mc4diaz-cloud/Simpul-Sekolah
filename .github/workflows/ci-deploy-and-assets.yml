@@ -1,0 +1,99 @@
+name: CI, Vitest Build Safety & GitHub Asset Releases
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-build:
+    name: Typecheck, Vitest & Production Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check
+        run: npm run lint
+
+      - name: Run Vitest safety suite
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Package downloadable source & static assets (quota-saver bundle)
+        run: |
+          mkdir -p release-bundle
+          zip -r release-bundle/simpul-sekolah-source-and-assets.zip \
+            src api supabase vercel.json package.json tsconfig.json vite.config.ts vitest.config.ts index.html .env.example \
+            -x "node_modules/*" "dist/*" "data/*" ".git/*"
+          cp -r dist release-bundle/dist
+          tar -czf release-bundle/simpul-sekolah-dist-build.tar.gz -C release-bundle dist
+
+      - name: Upload workflow downloadable artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: simpul-sekolah-assets
+          path: |
+            release-bundle/simpul-sekolah-source-and-assets.zip
+            release-bundle/simpul-sekolah-dist-build.tar.gz
+          retention-days: 30
+
+  publish-github-release:
+    name: Publish Direct Asset Download on GitHub Releases
+    needs: verify-and-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download packaged assets
+        uses: actions/download-artifact@v4
+        with:
+          name: simpul-sekolah-assets
+          path: release-assets
+
+      - name: Publish rolling release assets on GitHub
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-assets
+          name: Simpul Sekolah — Aset Sumber & Build Terbaru
+          body: |
+            Unduh langsung paket kode sumber, skema Supabase (`supabase/schema.sql`), dan hasil build siap pakai dari GitHub Releases untuk menghemat kuota bandwidth hosting.
+          files: |
+            release-assets/simpul-sekolah-source-and-assets.zip
+            release-assets/simpul-sekolah-dist-build.tar.gz
+          make_latest: true
+
+  deploy-vercel:
+    name: Deploy to Vercel
+    needs: verify-and-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.VERCEL_ENABLE == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy production to Vercel
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          vercel-args: '--prod'

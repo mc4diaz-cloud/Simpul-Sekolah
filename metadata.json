@@ -1,0 +1,6 @@
+{
+  "name": "Simpul Sekolah — Sistem Informasi Manajemen Pendidikan Utuh dan Lengkap Sekolah",
+  "description": "Simpul Sekolah (Sistem Informasi Manajemen Pendidikan Utuh dan Lengkap Sekolah) adalah platform administrasi sekolah terpadu untuk pengelolaan Dapodik siswa dan pegawai ASN/PPPK, surat menyurat resmi berkop standar maupun Aksara Bali dengan tanda tangan digital tersertifikasi, arsip barcode, inventaris sarpras, dan pelaporan keuangan sekolah secara aman dan terenkripsi.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
