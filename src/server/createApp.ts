@@ -298,8 +298,7 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
     );
 
     const adminUser = dbState.users.find((u) => u.role === 'admin');
-    const recipientEmail =
-      recipientOverride || process.env.ADMIN_REPORT_EMAIL || adminUser?.email || 'mc4diaz@gmail.com';
+    const recipientEmail = recipientOverride || adminUser?.email || 'mc4diaz@gmail.com';
 
     const summaryText = [
       `Laporan Aktivitas Mingguan — ${dbState.school.namaSekolah}`,
@@ -409,17 +408,12 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
 
   app.get('/api/auth/bootstrap-status', async (_req, res) => {
     await ensureHydrated();
-    const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.length > 0);
     const hasClaimedAdmin = Boolean(dbState.adminCredentialsHash);
     res.json({
-      requiresFirstRunClaim: !hasEnvPasscode && !hasClaimedAdmin,
+      requiresFirstRunClaim: !hasClaimedAdmin,
       smtpConfigured: isSmtpConfigured(),
       googleClientIdConfigured: Boolean(process.env.VITE_GOOGLE_CLIENT_ID),
-      accountsHint: dbState.users.map((u) => ({
-        email: u.email,
-        role: u.role,
-        name: u.name,
-      })),
+      accountsHint: [],
     });
   });
 
@@ -432,7 +426,7 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       location?: UserLocation;
     };
 
-    if (process.env.ADMIN_PASSCODE || dbState.adminCredentialsHash) {
+    if (dbState.adminCredentialsHash) {
       res.status(409).json({ error: 'Kredensial admin sudah diklaim sebelumnya.' });
       return;
     }
@@ -663,21 +657,11 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
         res.status(400).json({ error: 'Kata sandi keamanan wajib diisi.' });
         return;
       }
-      const envPass = process.env.ADMIN_PASSCODE;
       const storedUserHash =
         dbState.userPasswords[verifiedEmail] ||
         (user.role === 'admin' ? dbState.adminCredentialsHash : undefined);
 
-      let validPass = false;
-      if (envPass && user.role === 'admin') {
-        const a = Buffer.from(passcode);
-        const b = Buffer.from(envPass);
-        validPass = a.length === b.length && crypto.timingSafeEqual(a, b);
-      } else if (storedUserHash) {
-        validPass = verifySecret(passcode, storedUserHash);
-      } else if (dbState.adminCredentialsHash) {
-        validPass = verifySecret(passcode, dbState.adminCredentialsHash);
-      }
+      const validPass = storedUserHash ? verifySecret(passcode, storedUserHash) : false;
 
       if (!validPass) {
         appendAuditLog({

@@ -47,9 +47,7 @@ export const CloudinaryPhotoUploader: React.FC<CloudinaryPhotoUploaderProps> = (
       };
 
       if (!signData.configured || !signData.cloudName || !signData.signature) {
-        setNotice(
-          'Cloudinary belum dikonfigurasi pada variabel lingkungan server (CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET).'
-        );
+        setNotice('Penyimpanan foto Cloudinary belum dikonfigurasi pada server.');
         return;
       }
 
