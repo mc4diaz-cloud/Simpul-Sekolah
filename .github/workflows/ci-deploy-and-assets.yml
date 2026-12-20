@@ -41,7 +41,7 @@ jobs:
         run: |
           mkdir -p release-bundle
           zip -r release-bundle/simpul-sekolah-source-and-assets.zip \
-            src api supabase vercel.json package.json tsconfig.json vite.config.ts vitest.config.ts index.html .env.example \
+            src api prisma supabase vercel.json package.json tsconfig.json vite.config.ts vitest.config.ts index.html .env.example \
             -x "node_modules/*" "dist/*" "data/*" ".git/*"
           cp -r dist release-bundle/dist
           tar -czf release-bundle/simpul-sekolah-dist-build.tar.gz -C release-bundle dist
@@ -74,7 +74,7 @@ jobs:
           tag_name: latest-assets
           name: Simpul Sekolah — Aset Sumber & Build Terbaru
           body: |
-            Unduh langsung paket kode sumber, skema Supabase (`supabase/schema.sql`), dan hasil build siap pakai dari GitHub Releases untuk menghemat kuota bandwidth hosting.
+            Unduh langsung paket kode sumber, skema Prisma Postgres + RLS (`prisma/schema.sql`), dan hasil build siap pakai dari GitHub Releases untuk menghemat kuota bandwidth hosting.
           files: |
             release-assets/simpul-sekolah-source-and-assets.zip
             release-assets/simpul-sekolah-dist-build.tar.gz

@@ -447,7 +447,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
             </div>
             <div className="flex items-start gap-2.5">
               <KeyRound className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-              <span>Verifikasi dua faktor (2FA) via email yang tersimpan aman di Supabase.</span>
+              <span>Verifikasi dua faktor (2FA) via email yang tersimpan aman di Prisma Postgres (RLS).</span>
             </div>
             <div className="flex items-start gap-2.5">
               <MapPin className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />

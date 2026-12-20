@@ -26,12 +26,14 @@ import {
   verifySecret,
 } from './storage/cryptoVault.ts';
 import {
-  isSupabaseConfigured,
-  loadEncryptedSnapshotFromSupabase,
-  saveEncryptedSnapshotToSupabase,
-  save2FAChallengeSupabase,
-  consume2FAChallengeSupabase,
-} from './storage/supabaseStore.ts';
+  isPostgresConfigured,
+  loadVaultStateFromPostgres,
+  syncVaultStateToPostgres,
+  loadAuthorizedSnapshotFromPostgres,
+  save2FAChallengePostgres,
+  consume2FAChallengePostgres,
+  type RelationalVaultState,
+} from './storage/postgresStore.ts';
 import {
   isTursoConfigured,
   readEncryptedReadCacheTurso,
@@ -43,11 +45,7 @@ const DATA_DIR = path.resolve(process.cwd(), 'data');
 const VAULT_FILE = path.join(DATA_DIR, 'vault.enc.json');
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
-export interface PersistedVaultState extends SchoolDatabaseSnapshot {
-  adminCredentialsHash?: string;
-  userPasswords: Record<string, string>;
-  lastWeeklyReportAt?: string;
-}
+export type PersistedVaultState = RelationalVaultState;
 
 function createInitialVault(): PersistedVaultState {
   return {
@@ -77,7 +75,7 @@ function saveLocalVault(envelope: EncryptedEnvelope, vaultFile = VAULT_FILE): vo
     }
     fs.writeFileSync(vaultFile, JSON.stringify(envelope), { mode: 0o600 });
   } catch {
-    // Expected on read-only serverless filesystems (Vercel); Supabase & Turso handle persistence
+    // Expected on read-only serverless filesystems (Vercel); Prisma Postgres & Turso handle persistence
   }
 }
 
@@ -196,25 +194,24 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
     if (hydratedFromRemote) return;
     hydratedFromRemote = true;
 
-    // 1. Try fast encrypted read-cache in Turso
+    // 1. Prefer relational Prisma Postgres primary database (enforces RLS & field encryption)
+    if (isPostgresConfigured()) {
+      const pgState = await loadVaultStateFromPostgres();
+      if (pgState) {
+        dbState = pgState;
+        await writeEncryptedReadCacheTurso('primary_snapshot', encryptVaultPayload(pgState));
+        return;
+      }
+    }
+
+    // 2. Fallback to fast encrypted read-cache in Turso when Postgres is unset/empty
     const tursoEnv = await readEncryptedReadCacheTurso('primary_snapshot');
     if (tursoEnv) {
       try {
         dbState = decryptVaultPayload<PersistedVaultState>(tursoEnv);
         return;
       } catch {
-        // Fallback to Supabase primary DB
-      }
-    }
-
-    // 2. Load from primary Supabase PostgreSQL database
-    const supaEnv = await loadEncryptedSnapshotFromSupabase();
-    if (supaEnv) {
-      try {
-        dbState = decryptVaultPayload<PersistedVaultState>(supaEnv);
-        await writeEncryptedReadCacheTurso('primary_snapshot', supaEnv);
-      } catch {
-        // Keep local state if decryption key changed
+        // Keep local encrypted vault fallback
       }
     }
   }
@@ -223,7 +220,7 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
     const envelope = encryptVaultPayload(dbState);
     saveLocalVault(envelope, vaultFile);
     await Promise.all([
-      saveEncryptedSnapshotToSupabase(envelope),
+      syncVaultStateToPostgres(dbState),
       writeEncryptedReadCacheTurso('primary_snapshot', envelope),
     ]);
   }
@@ -401,10 +398,12 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
     res.json({
       status: 'ok',
       encryptedVault: 'AES-256-GCM',
-      supabaseConfigured: isSupabaseConfigured(),
+      databaseProvider: isPostgresConfigured() ? 'prisma-postgres' : 'local-vault',
+      postgresConfigured: isPostgresConfigured(),
+      rlsEnabled: isPostgresConfigured(),
       tursoConfigured: isTursoConfigured(),
       cloudinaryConfigured: isCloudinaryConfigured(),
-      twoFactorStore: isSupabaseConfigured() ? 'supabase' : 'local-memory',
+      twoFactorStore: isPostgresConfigured() ? 'prisma-postgres' : 'local-memory',
     });
   });
 
@@ -499,13 +498,13 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       consentGranted: true,
       expiresAt: Date.now() + 5 * 60 * 1000,
     };
-    const savedInSupabase = await save2FAChallengeSupabase(
+    const savedInPostgres = await save2FAChallengePostgres(
       challengeId,
       cleanEmail,
       encryptVaultPayload(challengeObj),
       challengeObj.expiresAt
     );
-    if (!savedInSupabase) {
+    if (!savedInPostgres) {
       pending2FAMemory.set(challengeId, challengeObj);
     }
 
@@ -714,13 +713,13 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       consentGranted: true,
       expiresAt: Date.now() + 5 * 60 * 1000,
     };
-    const savedInSupabase = await save2FAChallengeSupabase(
+    const savedInPostgres = await save2FAChallengePostgres(
       challengeId,
       user.email,
       encryptVaultPayload(challengeObj),
       challengeObj.expiresAt
     );
-    if (!savedInSupabase) {
+    if (!savedInPostgres) {
       pending2FAMemory.set(challengeId, challengeObj);
     }
 
@@ -848,13 +847,13 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       },
     };
 
-    const savedInSupabase = await save2FAChallengeSupabase(
+    const savedInPostgres = await save2FAChallengePostgres(
       challengeId,
       cleanIdentifier,
       encryptVaultPayload(challengeObj),
       challengeObj.expiresAt
     );
-    if (!savedInSupabase) {
+    if (!savedInPostgres) {
       pending2FAMemory.set(challengeId, challengeObj);
     }
 
@@ -900,11 +899,11 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
 
     let challenge: Pending2FAChallenge | undefined;
 
-    if (isSupabaseConfigured()) {
-      const supaEnc = await consume2FAChallengeSupabase(challengeId);
-      if (supaEnc) {
+    if (isPostgresConfigured()) {
+      const pgEnc = await consume2FAChallengePostgres(challengeId);
+      if (pgEnc) {
         try {
-          challenge = decryptVaultPayload<Pending2FAChallenge>(supaEnc);
+          challenge = decryptVaultPayload<Pending2FAChallenge>(pgEnc);
         } catch {
           challenge = undefined;
         }
@@ -1062,8 +1061,36 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
     });
   });
 
-  app.get('/api/data/snapshot', requireAuth(), (req: AuthedRequest, res) => {
+  app.get('/api/data/snapshot', requireAuth(), async (req: AuthedRequest, res) => {
     const s = req.session!;
+
+    // When Prisma Postgres is connected, query directly under the caller's SQL RLS context
+    // so PostgreSQL itself enforces per-role row visibility (Lapis 2 defense in depth).
+    if (isPostgresConfigured()) {
+      try {
+        const rlsSnapshot = await loadAuthorizedSnapshotFromPostgres({
+          userId: s.userId,
+          role: s.role,
+          email: s.email,
+        });
+        if (rlsSnapshot) {
+          res.json({
+            ...rlsSnapshot,
+            finance: s.role === 'guru' ? [] : rlsSnapshot.finance,
+            users: s.role === 'admin' ? rlsSnapshot.users : [],
+            auditLogs:
+              s.role === 'admin'
+                ? rlsSnapshot.auditLogs
+                : rlsSnapshot.auditLogs.filter((l) => l.userEmail.toLowerCase() === s.email.toLowerCase()),
+            weeklyReports: s.role === 'admin' ? rlsSnapshot.weeklyReports : [],
+          });
+          return;
+        }
+      } catch (err) {
+        console.error('Prisma Postgres RLS snapshot fallback:', err);
+      }
+    }
+
     res.json({
       school: dbState.school,
       students: dbState.students,
@@ -1072,7 +1099,10 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       inventory: dbState.inventory,
       finance: s.role === 'guru' ? [] : dbState.finance,
       users: s.role === 'admin' ? dbState.users : [],
-      auditLogs: s.role === 'admin' ? dbState.auditLogs : dbState.auditLogs.filter((l) => l.userEmail === s.email),
+      auditLogs:
+        s.role === 'admin'
+          ? dbState.auditLogs
+          : dbState.auditLogs.filter((l) => l.userEmail.toLowerCase() === s.email.toLowerCase()),
       weeklyReports: s.role === 'admin' ? dbState.weeklyReports : [],
     });
   });
