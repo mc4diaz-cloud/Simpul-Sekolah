@@ -39,6 +39,14 @@ AS $$
   SELECT LOWER(COALESCE(NULLIF(current_setting('app.user_email', true), ''), ''));
 $$;
 
+CREATE OR REPLACE FUNCTION public.app_current_school_id()
+RETURNS text
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT LOWER(COALESCE(NULLIF(current_setting('app.school_id', true), ''), 'primary'));
+$$;
+
 -- =============================================================================
 -- 1. Profil Sekolah & Pengaturan Kop Surat
 -- =============================================================================
@@ -67,15 +75,23 @@ CREATE TABLE IF NOT EXISTS public.schools (
   kepala_sekolah text NOT NULL DEFAULT '',
   nip_kepala_sekolah text NOT NULL DEFAULT '',
   logo_url text NOT NULL DEFAULT '',
+  logo_dinas_url text NOT NULL DEFAULT '',
+  show_aksara_bali boolean NOT NULL DEFAULT true,
+  faksimile text NOT NULL DEFAULT '',
   github_repo_url text,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.schools ADD COLUMN IF NOT EXISTS logo_dinas_url text NOT NULL DEFAULT '';
+ALTER TABLE public.schools ADD COLUMN IF NOT EXISTS show_aksara_bali boolean NOT NULL DEFAULT true;
+ALTER TABLE public.schools ADD COLUMN IF NOT EXISTS faksimile text NOT NULL DEFAULT '';
 
 -- =============================================================================
 -- 2. Data Pokok Siswa (NIK & Catatan Dienkripsi AES-256-GCM oleh Server)
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.students (
   id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   nama text NOT NULL,
   nisn text NOT NULL,
   nik_encrypted text,
@@ -95,6 +111,8 @@ CREATE TABLE IF NOT EXISTS public.students (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.students ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_students_school_id ON public.students(school_id);
 CREATE INDEX IF NOT EXISTS idx_students_nisn ON public.students(nisn);
 CREATE INDEX IF NOT EXISTS idx_students_kelas_rombel ON public.students(kelas, rombel);
 
@@ -103,6 +121,7 @@ CREATE INDEX IF NOT EXISTS idx_students_kelas_rombel ON public.students(kelas, r
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.staff (
   id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   nama text NOT NULL,
   status_kepegawaian text NOT NULL CHECK (status_kepegawaian IN ('PNS', 'PPPK', 'GTT', 'PTT')),
   nip_atau_nipppk text NOT NULL DEFAULT '',
@@ -123,6 +142,8 @@ CREATE TABLE IF NOT EXISTS public.staff (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.staff ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_staff_school_id ON public.staff(school_id);
 CREATE INDEX IF NOT EXISTS idx_staff_status ON public.staff(status_kepegawaian);
 
 -- =============================================================================
@@ -130,6 +151,7 @@ CREATE INDEX IF NOT EXISTS idx_staff_status ON public.staff(status_kepegawaian);
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.letters (
   id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   arah text NOT NULL CHECK (arah IN ('masuk', 'keluar')),
   template_id text,
   kategori_format text,
@@ -156,6 +178,8 @@ CREATE TABLE IF NOT EXISTS public.letters (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.letters ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_letters_school_id ON public.letters(school_id);
 CREATE INDEX IF NOT EXISTS idx_letters_barcode ON public.letters(barcode_code);
 CREATE INDEX IF NOT EXISTS idx_letters_status ON public.letters(status);
 
@@ -164,6 +188,7 @@ CREATE INDEX IF NOT EXISTS idx_letters_status ON public.letters(status);
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.inventory (
   id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   kode_barang text NOT NULL,
   nama_barang text NOT NULL,
   kategori text NOT NULL,
@@ -178,6 +203,8 @@ CREATE TABLE IF NOT EXISTS public.inventory (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.inventory ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_inventory_school_id ON public.inventory(school_id);
 CREATE INDEX IF NOT EXISTS idx_inventory_kode ON public.inventory(kode_barang);
 
 -- =============================================================================
@@ -185,6 +212,7 @@ CREATE INDEX IF NOT EXISTS idx_inventory_kode ON public.inventory(kode_barang);
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.finance (
   id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   tanggal text NOT NULL,
   kode_rekening text NOT NULL,
   uraian text NOT NULL,
@@ -198,15 +226,18 @@ CREATE TABLE IF NOT EXISTS public.finance (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.finance ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_finance_school_id ON public.finance(school_id);
 CREATE INDEX IF NOT EXISTS idx_finance_nomor_bukti ON public.finance(nomor_bukti);
 
 -- =============================================================================
--- 7. Akun Pengguna Aplikasi (Password Hash scrypt — Tidak Pernah Plaintext)
+-- 7. Akun Pengguna Aplikasi (Password Hash scrypt — Terisolasi per Sekolah)
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.app_users (
   id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   name text NOT NULL,
-  email text NOT NULL UNIQUE,
+  email text NOT NULL,
   role text NOT NULL CHECK (role IN ('admin', 'operator', 'bendahara', 'guru')),
   nip text,
   avatar_initials text NOT NULL,
@@ -217,8 +248,19 @@ CREATE TABLE IF NOT EXISTS public.app_users (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.app_users ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'app_users_email_key'
+  ) THEN
+    ALTER TABLE public.app_users DROP CONSTRAINT app_users_email_key;
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_app_users_school_email ON public.app_users(school_id, LOWER(email));
+
 -- =============================================================================
--- 8. Pengaturan Keamanan Server (Hash Admin & Metadata Laporan)
+-- 8. Pengaturan Keamanan Server (Hash Admin & Metadata Laporan per Sekolah)
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.app_settings (
   id text PRIMARY KEY DEFAULT 'primary',
@@ -228,10 +270,11 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
 );
 
 -- =============================================================================
--- 9. Log Audit Keamanan (Append-Only dengan Rantai Hash)
+-- 9. Log Audit Keamanan (Append-Only dengan Rantai Hash per Sekolah)
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.audit_logs (
   id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   timestamp timestamptz NOT NULL DEFAULT now(),
   user_id text NOT NULL,
   user_email text NOT NULL,
@@ -248,6 +291,8 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
   entry_hash text NOT NULL
 );
 
+ALTER TABLE public.audit_logs ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_audit_logs_school_id ON public.audit_logs(school_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON public.audit_logs(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user_email ON public.audit_logs(user_email);
 
@@ -256,6 +301,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_user_email ON public.audit_logs(user_e
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.weekly_reports (
   id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   generated_at timestamptz NOT NULL DEFAULT now(),
   period_start text NOT NULL,
   period_end text NOT NULL,
@@ -268,24 +314,62 @@ CREATE TABLE IF NOT EXISTS public.weekly_reports (
   summary_text text NOT NULL
 );
 
+ALTER TABLE public.weekly_reports ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_weekly_reports_school_id ON public.weekly_reports(school_id);
+
 -- =============================================================================
--- 11. Kode Verifikasi 2FA Sementara (Terenkripsi AES-256-GCM + Otomatis Kedaluwarsa)
+-- 11. Kode Verifikasi 2FA Sementara (Terenkripsi AES-256-GCM + Terisolasi per Sekolah)
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS public.auth_2fa_challenges (
   challenge_id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
   user_email text NOT NULL,
   payload_encrypted jsonb NOT NULL,
   expires_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.auth_2fa_challenges ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_auth_2fa_school_id ON public.auth_2fa_challenges(school_id);
 CREATE INDEX IF NOT EXISTS idx_auth_2fa_expires ON public.auth_2fa_challenges(expires_at);
+
+-- =============================================================================
+-- 10. Antrean Persetujuan Perubahan & Hapus Data Sensitif (Admin / Kepsek)
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS public.change_requests (
+  id text PRIMARY KEY,
+  school_id text NOT NULL DEFAULT 'primary',
+  action_type text NOT NULL,
+  module text NOT NULL,
+  target_id text NOT NULL,
+  target_label text NOT NULL,
+  summary text NOT NULL,
+  payload jsonb,
+  diff jsonb NOT NULL DEFAULT '[]'::jsonb,
+  requested_by_id text NOT NULL,
+  requested_by_email text NOT NULL,
+  requested_by_name text NOT NULL,
+  requested_by_role text NOT NULL,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  status text NOT NULL DEFAULT 'Menunggu' CHECK (status IN ('Menunggu', 'Disetujui', 'Ditolak')),
+  reviewed_by text,
+  reviewed_at timestamptz,
+  review_note text
+);
+
+ALTER TABLE public.change_requests ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';
+CREATE INDEX IF NOT EXISTS idx_change_requests_school_id ON public.change_requests(school_id);
+CREATE INDEX IF NOT EXISTS idx_change_requests_status_time
+  ON public.change_requests (status, requested_at DESC);
 
 -- =============================================================================
 -- AKTIFKAN & PAKSA ROW-LEVEL SECURITY (RLS) DI SEMUA TABEL
 -- =============================================================================
 ALTER TABLE public.schools ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.schools FORCE ROW LEVEL SECURITY;
+
+ALTER TABLE public.change_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.change_requests FORCE ROW LEVEL SECURITY;
 
 ALTER TABLE public.students ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.students FORCE ROW LEVEL SECURITY;
@@ -321,118 +405,284 @@ ALTER TABLE public.auth_2fa_challenges FORCE ROW LEVEL SECURITY;
 -- KEBIJAKAN RLS (POLICIES) PER TABEL & PER PERAN
 -- =============================================================================
 
--- schools: semua akun terautentikasi boleh membaca; hanya system/admin/operator boleh menulis
+-- schools: isolasi ketat per sekolah (id = school_id)
 DROP POLICY IF EXISTS schools_read ON public.schools;
 CREATE POLICY schools_read ON public.schools FOR SELECT
-  USING (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
 
 DROP POLICY IF EXISTS schools_write ON public.schools;
 CREATE POLICY schools_write ON public.schools FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin', 'operator'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin', 'operator'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (id = public.app_current_school_id() AND public.app_current_role() IN ('admin', 'operator'))
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (id = public.app_current_school_id() AND public.app_current_role() IN ('admin', 'operator'))
+  );
 
--- students: semua akun terautentikasi boleh membaca; hanya system/admin/operator boleh menulis
+-- students: isolasi ketat per school_id
 DROP POLICY IF EXISTS students_read ON public.students;
 CREATE POLICY students_read ON public.students FOR SELECT
-  USING (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
 
 DROP POLICY IF EXISTS students_write ON public.students;
 CREATE POLICY students_write ON public.students FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin', 'operator'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin', 'operator'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() IN ('admin', 'operator'))
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() IN ('admin', 'operator'))
+  );
 
--- staff: semua akun terautentikasi boleh membaca; hanya system/admin/operator boleh menulis
+-- staff: isolasi ketat per school_id
 DROP POLICY IF EXISTS staff_read ON public.staff;
 CREATE POLICY staff_read ON public.staff FOR SELECT
-  USING (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
 
 DROP POLICY IF EXISTS staff_write ON public.staff;
 CREATE POLICY staff_write ON public.staff FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin', 'operator'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin', 'operator'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() IN ('admin', 'operator'))
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() IN ('admin', 'operator'))
+  );
 
--- letters: semua akun terautentikasi boleh baca/buat/ubah; hapus hanya system/admin
+-- letters: isolasi ketat per school_id; hapus hanya system/admin
 DROP POLICY IF EXISTS letters_read ON public.letters;
 CREATE POLICY letters_read ON public.letters FOR SELECT
-  USING (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
 
 DROP POLICY IF EXISTS letters_insert ON public.letters;
 CREATE POLICY letters_insert ON public.letters FOR INSERT
-  WITH CHECK (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'));
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
 
 DROP POLICY IF EXISTS letters_update ON public.letters;
 CREATE POLICY letters_update ON public.letters FOR UPDATE
-  USING (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
 
 DROP POLICY IF EXISTS letters_delete ON public.letters;
 CREATE POLICY letters_delete ON public.letters FOR DELETE
-  USING (public.app_current_role() IN ('system', 'admin'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  );
 
--- inventory: semua akun terautentikasi boleh baca; tulis hanya system/admin/operator/bendahara
+-- inventory: isolasi ketat per school_id
 DROP POLICY IF EXISTS inventory_read ON public.inventory;
 CREATE POLICY inventory_read ON public.inventory FOR SELECT
-  USING (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
 
 DROP POLICY IF EXISTS inventory_write ON public.inventory;
 CREATE POLICY inventory_write ON public.inventory FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() IN ('admin', 'operator', 'bendahara'))
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() IN ('admin', 'operator', 'bendahara'))
+  );
 
--- finance: GURU DIBLOKIR TOTAL DI LEVEL SQL!
--- Baca: system/admin/bendahara/operator. Tulis/Ubah/Hapus: hanya system/admin/bendahara.
+-- finance: semua anggota sekolah yang sama boleh melihat agar transparan; isolasi ketat antar sekolah
 DROP POLICY IF EXISTS finance_read ON public.finance;
 CREATE POLICY finance_read ON public.finance FOR SELECT
-  USING (public.app_current_role() IN ('system', 'admin', 'bendahara', 'operator'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'bendahara', 'operator', 'guru')
+    )
+  );
 
 DROP POLICY IF EXISTS finance_write ON public.finance;
 CREATE POLICY finance_write ON public.finance FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin', 'bendahara'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin', 'bendahara'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'bendahara', 'operator', 'guru')
+    )
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'bendahara', 'operator', 'guru')
+    )
+  );
 
--- app_users: system/admin boleh baca/kelola semua; pengguna biasa hanya boleh membaca baris miliknya sendiri
+-- app_users: isolasi ketat per school_id
 DROP POLICY IF EXISTS app_users_read ON public.app_users;
 CREATE POLICY app_users_read ON public.app_users FOR SELECT
   USING (
-    public.app_current_role() IN ('system', 'admin')
-    OR id = public.app_current_user_id()
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND (public.app_current_role() = 'admin' OR id = public.app_current_user_id())
+    )
   );
 
 DROP POLICY IF EXISTS app_users_write ON public.app_users;
 CREATE POLICY app_users_write ON public.app_users FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  );
 
--- app_settings: hanya system/admin
+-- app_settings: isolasi ketat per school_id (id = school_id)
 DROP POLICY IF EXISTS app_settings_all ON public.app_settings;
 CREATE POLICY app_settings_all ON public.app_settings FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  );
 
--- audit_logs: append-only (tidak ada kebijakan UPDATE/DELETE).
--- Admin/system baca semua; akun lain hanya boleh membaca log email miliknya sendiri.
+-- audit_logs: append-only (tidak ada UPDATE/DELETE), terisolasi ketat per school_id
 DROP POLICY IF EXISTS audit_logs_read ON public.audit_logs;
 CREATE POLICY audit_logs_read ON public.audit_logs FOR SELECT
   USING (
-    public.app_current_role() IN ('system', 'admin')
-    OR LOWER(user_email) = public.app_current_email()
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND (public.app_current_role() = 'admin' OR LOWER(user_email) = public.app_current_email())
+    )
   );
 
 DROP POLICY IF EXISTS audit_logs_insert ON public.audit_logs;
 CREATE POLICY audit_logs_insert ON public.audit_logs FOR INSERT
-  WITH CHECK (public.app_current_role() IN ('system', 'admin', 'operator', 'bendahara', 'guru'));
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
 
--- weekly_reports: hanya system/admin
+-- weekly_reports: hanya system/admin sekolah terkait
 DROP POLICY IF EXISTS weekly_reports_all ON public.weekly_reports;
 CREATE POLICY weekly_reports_all ON public.weekly_reports FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  );
 
--- auth_2fa_challenges: hanya system/admin
+-- auth_2fa_challenges: hanya system/admin sekolah terkait
 DROP POLICY IF EXISTS auth_2fa_all ON public.auth_2fa_challenges;
 CREATE POLICY auth_2fa_all ON public.auth_2fa_challenges FOR ALL
-  USING (public.app_current_role() IN ('system', 'admin'))
-  WITH CHECK (public.app_current_role() IN ('system', 'admin'));
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  );
+
+-- change_requests: terisolasi ketat per school_id
+DROP POLICY IF EXISTS change_requests_read ON public.change_requests;
+CREATE POLICY change_requests_read ON public.change_requests FOR SELECT
+  USING (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND (public.app_current_role() = 'admin' OR LOWER(requested_by_email) = public.app_current_email())
+    )
+  );
+
+DROP POLICY IF EXISTS change_requests_insert ON public.change_requests;
+CREATE POLICY change_requests_insert ON public.change_requests FOR INSERT
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (
+      school_id = public.app_current_school_id()
+      AND public.app_current_role() IN ('admin', 'operator', 'bendahara', 'guru')
+    )
+  );
+
+DROP POLICY IF EXISTS change_requests_update ON public.change_requests;
+CREATE POLICY change_requests_update ON public.change_requests FOR UPDATE
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  )
+  WITH CHECK (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  );
+
+DROP POLICY IF EXISTS change_requests_delete ON public.change_requests;
+CREATE POLICY change_requests_delete ON public.change_requests FOR DELETE
+  USING (
+    public.app_current_role() = 'system'
+    OR (school_id = public.app_current_school_id() AND public.app_current_role() = 'admin')
+  );
 
 -- =============================================================================
 -- REKOMENDASI PRODUKSI: Akun SQL Terpisah (Least Privilege, Non-Superuser)

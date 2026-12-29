@@ -8,9 +8,10 @@ import {
   FileSignature,
   ArrowRight,
   Clock,
+  ClipboardCheck,
 } from 'lucide-react';
 import { ModalDialog } from './ModalDialog';
-import type { AuditLogEntry, OfficialLetter } from '../../types/school';
+import type { AuditLogEntry, ChangeRequest, OfficialLetter } from '../../types/school';
 
 export type NotificationVariant = 'success' | 'info' | 'warning' | 'error';
 
@@ -120,6 +121,8 @@ interface NotificationCenterModalProps {
   open: boolean;
   onClose: () => void;
   pendingLetters: OfficialLetter[];
+  changeRequests?: ChangeRequest[];
+  isAdmin?: boolean;
   recentLogs: AuditLogEntry[];
   onNavigateTab: (tab: string) => void;
 }
@@ -128,9 +131,12 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
   open,
   onClose,
   pendingLetters,
+  changeRequests = [],
+  isAdmin = false,
   recentLogs,
   onNavigateTab,
 }) => {
+  const pendingChanges = changeRequests.filter((r) => r.status === 'Menunggu');
   return (
     <ModalDialog
       open={open}
@@ -151,6 +157,81 @@ export const NotificationCenterModal: React.FC<NotificationCenterModalProps> = (
       }
     >
       <div className="space-y-6">
+        {/* Approval Requests Section */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold text-slate-500">
+              {isAdmin
+                ? `Antrean Persetujuan Perubahan & Hapus (${pendingChanges.length})`
+                : `Status Usulan Perubahan Anda (${changeRequests.length})`}
+            </h3>
+            {isAdmin && pendingChanges.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigateTab('monitor');
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-900 hover:underline cursor-pointer"
+              >
+                Buka Monitor Admin
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {(isAdmin ? pendingChanges : changeRequests).length === 0 ? (
+            <div className="border border-slate-200 rounded-xl px-4 py-3 text-xs text-slate-500">
+              {isAdmin
+                ? 'Tidak ada usulan perubahan atau penghapusan yang menunggu persetujuan.'
+                : 'Belum ada usulan perubahan atau permintaan akses yang diajukan.'}
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+              {(isAdmin ? pendingChanges : changeRequests).slice(0, 5).map((reqItem) => (
+                <div
+                  key={reqItem.id}
+                  className="px-4 py-3 flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <ClipboardCheck
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        reqItem.status === 'Menunggu'
+                          ? 'text-amber-700'
+                          : reqItem.status === 'Disetujui'
+                            ? 'text-emerald-700'
+                            : 'text-red-700'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 truncate">
+                        {reqItem.targetLabel}
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5">{reqItem.summary}</div>
+                      {reqItem.reviewNote && (
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Catatan Admin: {reqItem.reviewNote}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                      reqItem.status === 'Menunggu'
+                        ? 'text-amber-700'
+                        : reqItem.status === 'Disetujui'
+                          ? 'text-emerald-700'
+                          : 'text-red-700'
+                    }`}
+                  >
+                    {reqItem.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* Pending Letters Section */}
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">

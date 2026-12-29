@@ -322,7 +322,7 @@ export function generateOfficialLetterNumber(params: {
 }): string {
   const kode = params.klasifikasiKode.trim() || '421.2';
   const urut = String(Math.max(1, Math.floor(params.nomorUrut))).padStart(3, '0');
-  const sekolah = (params.kodeSuratSekolah.trim() || 'SDN1-DPS').toUpperCase();
+  const sekolah = (params.kodeSuratSekolah.trim() || 'SKL').toUpperCase();
 
   let month = new Date().getMonth() + 1;
   let year = new Date().getFullYear();
@@ -361,3 +361,67 @@ export function calculateFinanceSummary(
     saldoAkhir: totalPenerimaan - totalPengeluaran,
   };
 }
+
+/**
+ * Derives a short, uppercase alphanumeric prefix from the school's metadata
+ * (letter code, NPSN, tenant slug, or school name initials) without hardcoding any school.
+ */
+export function deriveSchoolShortCode(
+  school?: { kodeSuratSekolah?: string; npsn?: string; namaSekolah?: string },
+  fallbackSchoolId?: string
+): string {
+  const clean = (raw?: string) => (raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  const kode = clean(school?.kodeSuratSekolah);
+  if (kode) return kode.slice(0, 8);
+
+  const npsn = clean(school?.npsn);
+  if (npsn) return npsn.slice(0, 8);
+
+  const nameWords = (school?.namaSekolah || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (nameWords.length > 0) {
+    const initials = clean(
+      nameWords
+        .map((w) => (/\d/.test(w) ? w : w[0]))
+        .join('')
+    );
+    if (initials.length >= 2) return initials.slice(0, 8);
+  }
+
+  const fb = clean(fallbackSchoolId && fallbackSchoolId !== 'primary' ? fallbackSchoolId : '');
+  if (fb) return fb.slice(0, 8);
+
+  return 'SKL';
+}
+
+/**
+ * Generates a collision-resistant uppercase reference code (e.g., for letter barcodes or BKU receipts).
+ */
+export function generateDocumentReferenceCode(prefix: string, randomSuffix?: string): string {
+  const cleanPrefix =
+    prefix
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'DOC';
+
+  let suffix = (randomSuffix || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+  if (!suffix) {
+    const bytes = new Uint8Array(4);
+    if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+      globalThis.crypto.getRandomValues(bytes);
+      suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+    } else {
+      suffix = `${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 1296)
+        .toString(36)
+        .toUpperCase()
+        .padStart(2, '0')}`;
+    }
+  }
+  return `${cleanPrefix}-${suffix}`;
+}
+

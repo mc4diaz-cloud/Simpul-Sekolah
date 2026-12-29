@@ -45,6 +45,9 @@ export interface SchoolProfile {
   kepalaSekolah: string;
   nipKepalaSekolah: string;
   logoUrl: string;
+  logoDinasUrl?: string;
+  showAksaraBali?: boolean;
+  faksimile?: string;
   githubRepoUrl?: string;
   updatedAt: string;
 }
@@ -198,11 +201,53 @@ export interface WeeklyReportRecord {
   totalActions: number;
   blockedAttempts: number;
   activeUsersCount: number;
-  deliveryStatus: 'Terkirim via SMTP' | 'Pratinjau Lokal (SMTP Belum Dikonfigurasi)';
+  deliveryStatus:
+    | 'Terkirim via SMTP'
+    | 'Pratinjau Lokal (SMTP Belum Dikonfigurasi)'
+    | 'Dilewati (Belum Ada Email Admin)';
   summaryText: string;
 }
 
+export type ChangeRequestType =
+  | 'UPDATE_SCHOOL'
+  | 'DELETE_STUDENT'
+  | 'DELETE_STAFF'
+  | 'DELETE_LETTER'
+  | 'DELETE_INVENTORY'
+  | 'DELETE_FINANCE'
+  | 'SENSITIVE_ACCESS';
+
+export type ChangeRequestStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
+
+export interface ChangeRequestDiffItem {
+  field: string;
+  label: string;
+  before: string;
+  after: string;
+}
+
+export interface ChangeRequest {
+  id: string;
+  actionType: ChangeRequestType;
+  module: string;
+  targetId: string;
+  targetLabel: string;
+  summary: string;
+  payload?: Record<string, unknown>;
+  diff: ChangeRequestDiffItem[];
+  requestedById: string;
+  requestedByEmail: string;
+  requestedByName: string;
+  requestedByRole: UserRole;
+  requestedAt: string;
+  status: ChangeRequestStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+}
+
 export interface SchoolDatabaseSnapshot {
+  schoolId?: string;
   school: SchoolProfile;
   students: Student[];
   staff: StaffMember[];
@@ -212,4 +257,5 @@ export interface SchoolDatabaseSnapshot {
   users: UserAccount[];
   auditLogs: AuditLogEntry[];
   weeklyReports: WeeklyReportRecord[];
+  changeRequests: ChangeRequest[];
 }

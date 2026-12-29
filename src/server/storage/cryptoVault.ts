@@ -73,6 +73,49 @@ export function decryptVaultPayload<T>(envelope: EncryptedEnvelope, key: Buffer 
   return JSON.parse(decrypted.toString('utf8')) as T;
 }
 
+const derivedSchoolKeys = new Map<string, Buffer>();
+
+/**
+ * Derives a unique AES-256-GCM key per school tenant from the server master key + schoolId.
+ * Guarantees cryptographic isolation across schools stored in the same Supabase/Turso database.
+ */
+export function deriveSchoolVaultKey(
+  schoolId: string,
+  masterKey: Buffer = getServerVaultKey()
+): Buffer {
+  const cleanId = (schoolId || 'primary').trim().toLowerCase() || 'primary';
+  const cacheKey = `${masterKey.toString('hex').slice(0, 16)}:${cleanId}`;
+  const existing = derivedSchoolKeys.get(cacheKey);
+  if (existing) return existing;
+  const derived = crypto.scryptSync(masterKey, `simpul-tenant:${cleanId}`, 32);
+  derivedSchoolKeys.set(cacheKey, derived);
+  return derived;
+}
+
+export function encryptSchoolVaultPayload(
+  schoolId: string,
+  payload: unknown,
+  masterKey: Buffer = getServerVaultKey()
+): EncryptedEnvelope {
+  return encryptVaultPayload(payload, deriveSchoolVaultKey(schoolId, masterKey));
+}
+
+export function decryptSchoolVaultPayload<T>(
+  schoolId: string,
+  envelope: EncryptedEnvelope,
+  masterKey: Buffer = getServerVaultKey()
+): T {
+  try {
+    return decryptVaultPayload<T>(envelope, deriveSchoolVaultKey(schoolId, masterKey));
+  } catch (err) {
+    // Allow seamless migration only for legacy single-school 'primary' envelopes encrypted with bare master key
+    if ((schoolId || 'primary').trim().toLowerCase() === 'primary') {
+      return decryptVaultPayload<T>(envelope, masterKey);
+    }
+    throw err;
+  }
+}
+
 export function hashSecret(secret: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(secret, salt, 64).toString('hex');

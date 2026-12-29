@@ -8,15 +8,22 @@ import {
   XCircle,
   BookOpenCheck,
   Wallet,
+  Trash2,
 } from 'lucide-react';
 import type { FinanceEntry, SchoolProfile, UserRole, PaperSize } from '../types/school';
-import { calculateFinanceSummary, formatRupiah } from '../utils/schoolLogic';
+import {
+  calculateFinanceSummary,
+  deriveSchoolShortCode,
+  formatRupiah,
+  generateDocumentReferenceCode,
+} from '../utils/schoolLogic';
 import { exportToExcel, exportFinanceReportToPDF } from '../utils/exportEngine';
 import { ExcelImportButton } from './ExcelImportButton';
 import { parseFinanceExcelRows, type ImportedFinanceRow } from '../utils/importEngine';
 import { evaluateBosExpense } from '../utils/bosCompliance';
 import { BosCompliancePanel } from './BosCompliancePanel';
 import { ModalSelect } from './ui/ModalSelect';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface FinanceModuleProps {
   finance: FinanceEntry[];
@@ -24,6 +31,7 @@ interface FinanceModuleProps {
   role: UserRole;
   onAddFinance: (entry: Omit<FinanceEntry, 'id' | 'createdAt' | 'updatedAt' | 'status'>) => Promise<void>;
   onImportFinance?: (rows: ImportedFinanceRow[]) => Promise<void>;
+  onDeleteFinance?: (id: string) => Promise<void>;
 }
 
 export const FinanceModule: React.FC<FinanceModuleProps> = ({
@@ -32,16 +40,18 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
   role,
   onAddFinance,
   onImportFinance,
+  onDeleteFinance,
 }) => {
-  const canInspectLedger = role !== 'guru';
-  const canEdit = role === 'admin' || role === 'bendahara';
+  const canInspectLedger = true;
+  const canEdit = true;
+  const isAdmin = role === 'admin';
 
-  const [subTab, setSubTab] = useState<'ledger' | 'compliance'>(
-    canInspectLedger ? 'ledger' : 'compliance'
-  );
+  const [subTab, setSubTab] = useState<'ledger' | 'compliance'>('ledger');
+  const [pendingDelete, setPendingDelete] = useState<FinanceEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [paperSize, setPaperSize] = useState<PaperSize>('A4');
-  const [tanggal, setTanggal] = useState('2026-12-17');
+  const [tanggal, setTanggal] = useState(() => new Date().toISOString().slice(0, 10));
   const [kodeRekening, setKodeRekening] = useState('5.1.2.01');
   const [uraian, setUraian] = useState('');
   const [jenis, setJenis] = useState<FinanceEntry['jenis']>('Pengeluaran');
@@ -75,7 +85,9 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
       sumberDana,
       jumlah,
       penanggungJawab: school.kepalaSekolah,
-      nomorBukti: nomorBukti || `BKU-${Date.now().toString().slice(-5)}`,
+      nomorBukti:
+        nomorBukti.trim() ||
+        generateDocumentReferenceCode(`BKU-${deriveSchoolShortCode(school)}`),
     });
     setUraian('');
     setJumlah(0);
@@ -118,7 +130,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
   return (
     <div className="space-y-5">
       {/* Sub-navigation between BKU Ledger & BOS Compliance Checker */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-2 no-print">
         <div className="flex flex-wrap items-center gap-1.5">
           {canInspectLedger && (
             <button
@@ -148,9 +160,9 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           </button>
         </div>
 
-        {!canInspectLedger && (
+        {!isAdmin && (
           <div className="text-[11px] text-slate-600 px-3">
-            Mode Guru BOS: Buku Kas Umum sekolah hanya dapat diakses Admin / Bendahara.
+            Semua guru &amp; pegawai dapat mencatat transaksi; penghapusan wajib persetujuan Admin / Kepala Sekolah.
           </div>
         )}
       </div>
@@ -165,7 +177,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
       ) : (
         <>
           {/* KPI Strip */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 print-grid-3 print-avoid-break">
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="text-xs font-medium text-slate-500">Total Penerimaan</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-green-700 mt-1">
@@ -187,7 +199,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           </div>
 
           {/* Toolbar */}
-          <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
             <div>
               <h2 className="text-lg font-bold text-slate-900">
                 Buku Kas Umum &amp; Laporan Keuangan Sekolah
@@ -394,7 +406,86 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           )}
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Smartphone Card List */}
+            <div className="md:hidden divide-y divide-slate-100 print-mobile-only">
+              {finance.length === 0 ? (
+                <div className="py-8 px-4 text-center text-sm text-slate-500">
+                  Belum ada transaksi keuangan.
+                </div>
+              ) : (
+                finance.map((row) => {
+                  const isBosExpense =
+                    row.jenis === 'Pengeluaran' &&
+                    (row.sumberDana === 'BOS Reguler' || row.sumberDana === 'BOS Kinerja');
+                  const bosEval = isBosExpense
+                    ? evaluateBosExpense({
+                        uraian: row.uraian,
+                        kodeRekening: row.kodeRekening,
+                        sumberDana: row.sumberDana,
+                        jenis: row.jenis,
+                        jumlah: row.jumlah,
+                      })
+                    : null;
+                  return (
+                    <div key={row.id} className="p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-medium text-sm text-slate-900">{row.uraian}</div>
+                          <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                            {row.tanggal} · {row.nomorBukti}
+                          </div>
+                        </div>
+                        {onDeleteFinance && (
+                          <button
+                            type="button"
+                            aria-label={`Hapus transaksi ${row.nomorBukti}`}
+                            onClick={() => setPendingDelete(row)}
+                            className="p-2 -mr-1.5 text-slate-400 hover:text-red-700 rounded cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
+                        <div className="min-w-0">
+                          <span className="font-mono text-slate-700">{row.kodeRekening}</span>
+                          <span className="text-slate-500"> · {row.sumberDana} · {row.status}</span>
+                        </div>
+                        <span
+                          className={`font-mono tabular-nums font-semibold shrink-0 ${
+                            row.jenis === 'Penerimaan' ? 'text-green-700' : 'text-red-700'
+                          }`}
+                        >
+                          {row.jenis === 'Penerimaan' ? '+' : '-'} {formatRupiah(row.jumlah)}
+                        </span>
+                      </div>
+                      {bosEval && (
+                        <div className="text-[11px] font-medium">
+                          {bosEval.status === 'BOLEH' && (
+                            <span className="text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                              Sesuai BOSP · {bosEval.komponenTerkait}
+                            </span>
+                          )}
+                          {bosEval.status === 'PERLU_CEK' && (
+                            <span className="text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                              Perlu Cek Syarat · {bosEval.komponenTerkait}
+                            </span>
+                          )}
+                          {bosEval.status === 'DILARANG' && (
+                            <span className="text-red-700 bg-red-50 border border-red-200 px-1.5 py-0.5 rounded">
+                              Peringatan BOS: {bosEval.judulSingkat}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop & Tablet Table */}
+            <div className="hidden md:block overflow-x-auto print-desktop-only">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -403,6 +494,7 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                     <th className="py-3 px-4">Uraian &amp; Kepatuhan BOS</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4 text-right">Nominal</th>
+                    {onDeleteFinance && <th className="py-3 px-4 text-right">Aksi</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
@@ -466,6 +558,18 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
                         >
                           {row.jenis === 'Penerimaan' ? '+' : '-'} {formatRupiah(row.jumlah)}
                         </td>
+                        {onDeleteFinance && (
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              aria-label={`Hapus transaksi ${row.nomorBukti}`}
+                              onClick={() => setPendingDelete(row)}
+                              className="p-1.5 text-slate-400 hover:text-red-700 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -475,6 +579,31 @@ export const FinanceModule: React.FC<FinanceModuleProps> = ({
           </div>
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title={isAdmin ? 'Hapus Transaksi Keuangan?' : 'Ajukan Penghapusan Transaksi?'}
+        message={
+          pendingDelete
+            ? isAdmin
+              ? `Transaksi ${pendingDelete.nomorBukti} (${pendingDelete.uraian}) sebesar ${formatRupiah(pendingDelete.jumlah)} akan dihapus dari Buku Kas.`
+              : `Usulan penghapusan transaksi ${pendingDelete.nomorBukti} (${pendingDelete.uraian}) akan dikirim ke Admin / Kepala Sekolah untuk persetujuan.`
+            : ''
+        }
+        confirmLabel={isAdmin ? 'Hapus Transaksi' : 'Ajukan Penghapusan'}
+        busy={deleting}
+        onConfirm={async () => {
+          if (!pendingDelete || !onDeleteFinance) return;
+          setDeleting(true);
+          try {
+            await onDeleteFinance(pendingDelete.id);
+            setPendingDelete(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </div>
   );
 };

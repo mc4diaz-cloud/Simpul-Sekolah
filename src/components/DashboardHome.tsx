@@ -60,17 +60,17 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
     },
     {
       label: 'Saldo Kas Sekolah (BOS/Komite)',
-      value: role === 'guru' ? 'Terbatas' : formatRupiah(financeSummary.saldoAkhir),
-      sub: role === 'guru' ? 'Akses khusus Bendahara & Admin' : `${data.finance.length} transaksi tercatat`,
+      value: formatRupiah(financeSummary.saldoAkhir),
+      sub: `${data.finance.length} transaksi tercatat`,
       icon: Wallet,
-      target: role === 'guru' ? 'surat' : 'keuangan',
+      target: 'keuangan',
     },
   ];
 
   return (
     <div className="space-y-6">
       {/* Compact Header Summary */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 print-row print-avoid-break">
         <div>
           <p className="text-xs font-medium text-slate-500">
             NPSN {data.school.npsn} · {data.school.kabupatenKota}, {data.school.provinsi}
@@ -80,7 +80,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
             Kepala Sekolah: {data.school.kepalaSekolah} · Akreditasi {data.school.akreditasi}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 no-print">
           <button
             type="button"
             onClick={() => onNavigate('surat')}
@@ -100,7 +100,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
       </div>
 
       {/* 4-column Single-Elevation KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 print-grid-4 print-avoid-break">
         {metrics.map((m) => {
           const Icon = m.icon;
           return (
@@ -124,9 +124,9 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
       </div>
 
       {/* Two-Column Clean Operational View */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 print-grid-12">
         {/* Pending Letter Approvals Notification Panel */}
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 print-col-7 print-avoid-break">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <Bell className="w-4 h-4 text-amber-600" />
@@ -174,7 +174,7 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
         </div>
 
         {/* Security & Recent Activity Feed */}
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6">
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 print-col-5 print-avoid-break">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-green-700" />
@@ -240,7 +240,46 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
           </button>
         </div>
 
-        <div className="overflow-x-auto border border-slate-200 rounded-lg">
+        {/* Smartphone Summary Cards */}
+        <div className="md:hidden space-y-2 print-mobile-only">
+          {gradeOverview.rows.map((row) => (
+            <div key={row.key} className="border border-slate-200 rounded-lg p-3 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-900">{row.label}</span>
+                <span className="font-mono font-bold text-slate-900 tabular-nums">
+                  {row.total} siswa
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-600 bg-slate-50 rounded p-2">
+                <span>L: <strong className="font-mono text-slate-900">{row.lakiLaki}</strong></span>
+                <span>P: <strong className="font-mono text-slate-900">{row.perempuan}</strong></span>
+                <span>
+                  Umur:{' '}
+                  <strong className="font-mono text-slate-900">
+                    {row.umurMin !== null && row.umurMax !== null
+                      ? row.umurMin === row.umurMax
+                        ? `${row.umurMin} thn`
+                        : `${row.umurMin}–${row.umurMax}`
+                      : '—'}
+                  </strong>
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-600">
+                <span>KK {regionKeyword}: <strong className="font-mono text-slate-900">{row.targetRegionCount}</strong></span>
+                <span>Luar {regionKeyword}: <strong className="font-mono text-slate-900">{row.outsideRegionCount}</strong></span>
+              </div>
+            </div>
+          ))}
+          <div className="border border-slate-300 bg-slate-50 rounded-lg p-3 flex items-center justify-between text-xs font-bold text-slate-900">
+            <span>{gradeOverview.totals.label}</span>
+            <span className="font-mono tabular-nums">
+              {gradeOverview.totals.total} (L:{gradeOverview.totals.lakiLaki} / P:{gradeOverview.totals.perempuan})
+            </span>
+          </div>
+        </div>
+
+        {/* Desktop & Tablet Table */}
+        <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-lg print-desktop-only">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">

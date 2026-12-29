@@ -9,7 +9,6 @@ import {
   sanitizeExternalUrl,
 } from '../utils/schoolLogic';
 import { exportToExcel } from '../utils/exportEngine';
-import { encryptPayloadAES256 } from '../utils/cryptoEngine';
 import { CloudinaryPhotoUploader } from './CloudinaryPhotoUploader';
 import { StudentSummaryPanel } from './StudentSummaryPanel';
 import { ExcelImportButton } from './ExcelImportButton';
@@ -27,6 +26,12 @@ interface StudentDataModuleProps {
   onAddStudent: (student: Omit<Student, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onDeleteStudent: (id: string) => Promise<void>;
   onImportStudents?: (rows: ImportedStudentRow[]) => Promise<void>;
+  onRequestSensitiveAccess?: (params: {
+    module: string;
+    targetId: string;
+    targetLabel: string;
+    summary: string;
+  }) => Promise<void>;
 }
 
 export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
@@ -39,6 +44,7 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
   onAddStudent,
   onDeleteStudent,
   onImportStudents,
+  onRequestSensitiveAccess,
 }) => {
   const [localSubTab, setLocalSubTab] = useState<'list' | 'summary'>('list');
   const currentTab = activeSubTab ?? localSubTab;
@@ -66,7 +72,8 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
   const [pendingDelete, setPendingDelete] = useState<Student | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const canEdit = role === 'admin' || role === 'operator';
+  const canEdit = true;
+  const isAdmin = role === 'admin';
 
   const nisnCheck = useMemo(() => verifyNISN(nisn, tanggalLahir), [nisn, tanggalLahir]);
   const nikCheck = useMemo(() => verifyNIK(nik), [nik]);
@@ -109,10 +116,6 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
     if (!canEdit) return;
     setSaving(true);
     try {
-      const encryptedPayloadNote = await encryptPayloadAES256(
-        `${nik}|${alamat}|${teleponWali}`,
-        'simpul-sekolah-client-layer'
-      );
       await onAddStudent({
         nama,
         nisn,
@@ -128,7 +131,6 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
         teleponWali,
         photoUrl: photoUrl || undefined,
         statusDapodik: nisnCheck.valid ? 'Terverifikasi' : 'Perlu Verifikasi',
-        encryptedPayloadNote,
       });
       setNama('');
       setNisn('');
@@ -146,7 +148,7 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
   return (
     <div className="space-y-5">
       {/* Sub-navigation between Daftar Siswa and Ringkasan Umum */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 no-print">
         <button
           type="button"
           onClick={() => setCurrentTab('list')}
@@ -178,7 +180,7 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
       ) : (
         <>
           {/* Toolbar */}
-          <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
             <div>
               <h2 className="text-lg font-bold text-slate-900">Data Pokok Siswa (Dapodik)</h2>
               <p className="text-xs text-slate-600 mt-0.5">
@@ -192,7 +194,7 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Cari nama, NISN, NIK..."
-                className="px-3 py-2 text-sm border border-slate-300 rounded-lg w-56 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                className="px-3 py-2 text-sm border border-slate-300 rounded-lg w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-blue-900"
               />
               <button
                 type="button"
@@ -429,9 +431,102 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
         </form>
       )}
 
-      {/* Table */}
+      {/* Table (Desktop/Tablet & Print) + Cards (Smartphone) */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Smartphone Card List */}
+        <div className="md:hidden divide-y divide-slate-100 print-mobile-only">
+          {filtered.length === 0 ? (
+            <div className="py-8 px-4 text-center text-sm text-slate-500">
+              Tidak ada data siswa yang cocok.
+            </div>
+          ) : (
+            filtered.map((s) => {
+              const vNisn = verifyNISN(s.nisn, s.tanggalLahir);
+              const age = calculateAge(s.tanggalLahir);
+              const lookup = buildGoogleAddressLookupUrl(s.alamat, s.nik);
+              return (
+                <div key={s.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {s.photoUrl && sanitizeExternalUrl(s.photoUrl) !== '#' ? (
+                        <img
+                          src={sanitizeExternalUrl(s.photoUrl)}
+                          alt={`Foto ${s.nama}`}
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-xs font-semibold text-slate-600 shrink-0">
+                          {s.nama.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-slate-900 truncate">{s.nama}</div>
+                        <div className="text-xs text-slate-500">
+                          {s.rombel} · {s.jenisKelamin === 'L' ? 'Laki-laki' : 'Perempuan'} · {age.label}
+                        </div>
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        aria-label={`Hapus siswa ${s.nama}`}
+                        onClick={() => setPendingDelete(s)}
+                        className="p-2 -mr-1.5 text-slate-400 hover:text-red-700 rounded cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+                    <div>
+                      <span className="block text-[10px] text-slate-500">NISN</span>
+                      <span className="font-mono text-slate-900">{s.nisn}</span>
+                      <span className={`block text-[10px] font-medium ${vNisn.valid ? 'text-green-700' : 'text-amber-700'}`}>
+                        {vNisn.status}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-slate-500">NIK</span>
+                      <span className="font-mono text-slate-800">{s.nik || '-'}</span>
+                      {!isAdmin && s.nik?.includes('•') && onRequestSensitiveAccess && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRequestSensitiveAccess({
+                              module: 'Data Siswa',
+                              targetId: s.id,
+                              targetLabel: `${s.nama} (NISN ${s.nisn})`,
+                              summary: `Meminta izin membuka NIK lengkap siswa ${s.nama}.`,
+                            })
+                          }
+                          className="block mt-0.5 text-[10px] font-medium text-blue-900 hover:underline cursor-pointer"
+                        >
+                          Minta Akses
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-slate-600 truncate">{s.alamat || '-'}</span>
+                    <a
+                      href={sanitizeExternalUrl(lookup.mapsUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-900 hover:underline shrink-0"
+                    >
+                      <MapPin className="w-3 h-3" />
+                      Peta
+                    </a>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop & Tablet Table */}
+        <div className="hidden md:block overflow-x-auto print-desktop-only">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -490,7 +585,25 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
                           {vNisn.status}
                         </div>
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-slate-700">{s.nik || '-'}</td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-700">
+                        <div>{s.nik || '-'}</div>
+                        {!isAdmin && s.nik?.includes('•') && onRequestSensitiveAccess && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestSensitiveAccess({
+                                module: 'Data Siswa',
+                                targetId: s.id,
+                                targetLabel: `${s.nama} (NISN ${s.nisn})`,
+                                summary: `Meminta izin membuka NIK lengkap siswa ${s.nama}.`,
+                              })
+                            }
+                            className="mt-0.5 font-sans text-[11px] font-medium text-blue-900 hover:underline cursor-pointer"
+                          >
+                            Minta Akses
+                          </button>
+                        )}
+                      </td>
                       <td className="py-3 px-4">
                         <div className="font-mono text-xs text-slate-700">{s.tanggalLahir}</div>
                         <div className="text-xs font-medium text-blue-900 tabular-nums">{age.label}</div>
@@ -534,13 +647,15 @@ export const StudentDataModule: React.FC<StudentDataModuleProps> = ({
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}
-        title="Hapus Data Siswa?"
+        title={isAdmin ? 'Hapus Data Siswa?' : 'Ajukan Penghapusan Data Siswa?'}
         message={
           pendingDelete
-            ? `Data siswa ${pendingDelete.nama} (NISN ${pendingDelete.nisn}) akan dihapus dari database sekolah.`
+            ? isAdmin
+              ? `Data siswa ${pendingDelete.nama} (NISN ${pendingDelete.nisn}) akan dihapus dari database sekolah.`
+              : `Usulan penghapusan data siswa ${pendingDelete.nama} (NISN ${pendingDelete.nisn}) akan dikirim ke Admin / Kepala Sekolah untuk persetujuan.`
             : ''
         }
-        confirmLabel="Hapus Siswa"
+        confirmLabel={isAdmin ? 'Hapus Siswa' : 'Ajukan Penghapusan'}
         busy={deleting}
         onConfirm={async () => {
           if (!pendingDelete) return;

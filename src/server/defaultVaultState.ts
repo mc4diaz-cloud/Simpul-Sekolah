@@ -1,4 +1,5 @@
 import type { SchoolProfile, UserAccount, SchoolDatabaseSnapshot } from '../types/school.ts';
+import { transliterate } from '../utils/aksaraBali.ts';
 
 export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
   npsn: '50103128',
@@ -9,9 +10,9 @@ export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
   kodeSuratSekolah: 'SDN1-RNDPS',
   instansiInduk: 'PEMERINTAH KOTA DENPASAR',
   dinasPendidikan: 'DINAS PENDIDIKAN KEPEMUDAAN DAN OLAHRAGA',
-  aksaraBaliInstansi: 'ᬧᭂᬫᭂᬭᬶᬦ᭄ᬢᬄᬓᭀᬢᬤᬾᬦ᭄ᬧᬲᬃ',
-  aksaraBaliDinas: 'ᬤᬶᬦᬲ᭄ᬧᭂᬦ᭄ᬤᬶᬤᬶᬓᬦ᭄ᬓᭂᬧᭂᬫᬸᬤᬵᬦ᭄ᬤᬦ᭄ᬑᬮᬄᬭᬕ',
-  aksaraBaliSekolah: 'ᬏᬲ᭄ᬤᬾᬦᭂᬕᭂᬭᬶ᭑ᬭᭂᬦᭀᬦ᭄ᬤᬾᬦ᭄ᬧᬲᬃ',
+  aksaraBaliInstansi: transliterate('PEMERINTAH KOTA DENPASAR'),
+  aksaraBaliDinas: transliterate('DINAS PENDIDIKAN KEPEMUDAAN DAN OLAHRAGA'),
+  aksaraBaliSekolah: transliterate('SEKOLAH DASAR NEGERI 1 RENON DENPASAR'),
   alamat: 'Jl. Raya Puputan No. 18, Renon',
   kelurahan: 'Renon',
   kecamatan: 'Denpasar Selatan',
@@ -24,6 +25,8 @@ export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
   kepalaSekolah: 'Kepala Sekolah',
   nipKepalaSekolah: '-',
   logoUrl: '/src/assets/images/school_emblem_bali_1797560284304.jpg',
+  logoDinasUrl: '',
+  showAksaraBali: true,
   updatedAt: new Date().toISOString(),
 };
 
@@ -39,14 +42,15 @@ export const DEFAULT_ADMIN_USER: UserAccount = {
 
 export function createEmptyDatabaseSnapshot(): SchoolDatabaseSnapshot {
   return {
-    school: DEFAULT_SCHOOL_PROFILE,
+    school: { ...DEFAULT_SCHOOL_PROFILE },
     students: [],
     staff: [],
     letters: [],
     inventory: [],
     finance: [],
-    users: [DEFAULT_ADMIN_USER],
+    users: [{ ...DEFAULT_ADMIN_USER }],
     auditLogs: [],
     weeklyReports: [],
+    changeRequests: [],
   };
 }

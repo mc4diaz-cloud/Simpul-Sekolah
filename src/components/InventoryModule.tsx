@@ -1,17 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { PackagePlus, FileSpreadsheet } from 'lucide-react';
+import { PackagePlus, FileSpreadsheet, Trash2 } from 'lucide-react';
 import type { InventoryItem, UserRole } from '../types/school';
 import { formatRupiah } from '../utils/schoolLogic';
 import { exportToExcel } from '../utils/exportEngine';
 import { ExcelImportButton } from './ExcelImportButton';
 import { parseInventoryExcelRows, type ImportedInventoryRow } from '../utils/importEngine';
 import { ModalSelect } from './ui/ModalSelect';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 
 interface InventoryModuleProps {
   inventory: InventoryItem[];
   role: UserRole;
   onAddInventory: (item: Omit<InventoryItem, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onImportInventory?: (rows: ImportedInventoryRow[]) => Promise<void>;
+  onDeleteInventory?: (id: string) => Promise<void>;
 }
 
 export const InventoryModule: React.FC<InventoryModuleProps> = ({
@@ -19,6 +21,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
   role,
   onAddInventory,
   onImportInventory,
+  onDeleteInventory,
 }) => {
   const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -32,7 +35,13 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
   const [sumberDana, setSumberDana] = useState<InventoryItem['sumberDana']>('BOS');
   const [nilaiPerolehan, setNilaiPerolehan] = useState(0);
 
-  const canEdit = role === 'admin' || role === 'operator' || role === 'bendahara';
+  const [pendingDelete, setPendingDelete] = useState<InventoryItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  const canEdit = true;
+  const isAdmin = role === 'admin';
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -52,22 +61,34 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit) return;
-    await onAddInventory({
-      kodeBarang,
-      namaBarang,
-      kategori,
-      jumlah,
-      satuan,
-      kondisi,
-      lokasiRuang,
-      sumberDana,
-      nilaiPerolehan,
-      tanggalPerolehan: new Date().toISOString().slice(0, 10),
-    });
-    setNamaBarang('');
-    setNilaiPerolehan(0);
-    setShowForm(false);
+    if (!canEdit || saving) return;
+    setFormError('');
+    setSaving(true);
+    try {
+      await onAddInventory({
+        kodeBarang,
+        namaBarang,
+        kategori,
+        jumlah,
+        satuan,
+        kondisi,
+        lokasiRuang,
+        sumberDana,
+        nilaiPerolehan,
+        tanggalPerolehan: new Date().toISOString().slice(0, 10),
+      });
+      setNamaBarang('');
+      setNilaiPerolehan(0);
+      setShowForm(false);
+    } catch (err) {
+      setFormError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal menyimpan barang inventaris. Silakan coba lagi.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleExport = () => {
@@ -91,7 +112,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
 
   return (
     <div className="space-y-5">
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
         <div>
           <h2 className="text-lg font-bold text-slate-900">Manajemen Inventaris & Sarpras</h2>
           <p className="text-xs text-slate-600 mt-0.5">
@@ -104,7 +125,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari barang, kode, ruangan..."
-            className="px-3 py-2 text-sm border border-slate-300 rounded-lg w-52"
+            className="px-3 py-2 text-sm border border-slate-300 rounded-lg w-full sm:w-52"
           />
           <button
             type="button"
@@ -237,19 +258,80 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
               className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
             />
           </div>
-          <div className="md:col-span-4 flex justify-end">
+          <div className="md:col-span-4 flex flex-col sm:flex-row sm:items-center justify-end gap-3">
+            {formError && (
+              <p role="alert" className="text-xs text-red-700 mr-auto">
+                {formError}
+              </p>
+            )}
             <button
               type="submit"
-              className="px-4 py-2 bg-blue-900 text-white text-sm font-medium rounded-lg hover:bg-blue-800 cursor-pointer"
+              disabled={saving}
+              className="px-4 py-2 bg-blue-900 text-white text-sm font-medium rounded-lg hover:bg-blue-800 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
-              Simpan Barang Inventaris
+              {saving ? 'Menyimpan...' : 'Simpan Barang Inventaris'}
             </button>
           </div>
         </form>
       )}
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Smartphone Card List */}
+        <div className="md:hidden divide-y divide-slate-100 print-mobile-only">
+          {filtered.length === 0 ? (
+            <div className="py-8 px-4 text-center text-sm text-slate-500">
+              Tidak ada data barang yang cocok.
+            </div>
+          ) : (
+            filtered.map((item) => (
+              <div key={item.id} className="p-4 space-y-2">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-slate-900">{item.namaBarang}</div>
+                    <div className="font-mono text-xs text-slate-500">
+                      {item.kodeBarang} · {item.kategori}
+                    </div>
+                  </div>
+                  {onDeleteInventory && (
+                    <button
+                      type="button"
+                      aria-label={`Hapus barang ${item.namaBarang}`}
+                      onClick={() => setPendingDelete(item)}
+                      className="p-2 -mr-1.5 text-slate-400 hover:text-red-700 rounded cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 rounded-lg px-3 py-2 border border-slate-100">
+                  <span className="font-mono text-slate-700">
+                    {item.jumlah} {item.satuan} ·{' '}
+                    <span
+                      className={
+                        item.kondisi === 'Baik'
+                          ? 'text-green-700 font-semibold'
+                          : item.kondisi === 'Rusak Ringan'
+                          ? 'text-amber-700 font-semibold'
+                          : 'text-red-700 font-semibold'
+                      }
+                    >
+                      {item.kondisi}
+                    </span>
+                  </span>
+                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                    {formatRupiah(item.nilaiPerolehan)}
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {item.lokasiRuang} · {item.sumberDana}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop & Tablet Table */}
+        <div className="hidden md:block overflow-x-auto print-desktop-only">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -259,6 +341,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                 <th className="py-3 px-4">Kondisi</th>
                 <th className="py-3 px-4">Ruang · Sumber</th>
                 <th className="py-3 px-4 text-right">Nilai Aset</th>
+                {onDeleteInventory && <th className="py-3 px-4 text-right">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -291,12 +374,49 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                   <td className="py-3 px-4 text-right font-mono text-xs tabular-nums font-medium text-slate-900">
                     {formatRupiah(item.nilaiPerolehan)}
                   </td>
+                  {onDeleteInventory && (
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        type="button"
+                        aria-label={`Hapus barang ${item.namaBarang}`}
+                        onClick={() => setPendingDelete(item)}
+                        className="p-1.5 text-slate-400 hover:text-red-700 rounded cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title={isAdmin ? 'Hapus Barang Inventaris?' : 'Ajukan Penghapusan Barang?'}
+        message={
+          pendingDelete
+            ? isAdmin
+              ? `Barang ${pendingDelete.namaBarang} (${pendingDelete.kodeBarang}) akan dihapus dari daftar inventaris.`
+              : `Usulan penghapusan barang ${pendingDelete.namaBarang} (${pendingDelete.kodeBarang}) akan dikirim ke Admin / Kepala Sekolah untuk persetujuan.`
+            : ''
+        }
+        confirmLabel={isAdmin ? 'Hapus Barang' : 'Ajukan Penghapusan'}
+        busy={deleting}
+        onConfirm={async () => {
+          if (!pendingDelete || !onDeleteInventory) return;
+          setDeleting(true);
+          try {
+            await onDeleteInventory(pendingDelete.id);
+            setPendingDelete(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+      />
     </div>
   );
 };

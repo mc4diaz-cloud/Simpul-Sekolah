@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ShieldAlert, ShieldCheck, MapPin, Lock, KeyRound, Mail, Ban, RefreshCw, User, UserPlus, ArrowLeft } from 'lucide-react';
 import type { UserLocation, UserRole } from '../types/school';
 import { ModalDialog } from './ui/ModalDialog';
+import { SimpulSekolahIcon } from './ui/SimpulSekolahIcon';
 
 export interface AuthenticatedSession {
   token: string;
@@ -10,11 +11,13 @@ export interface AuthenticatedSession {
     email: string;
     name: string;
     role: UserRole;
+    schoolId?: string;
     location: UserLocation;
   };
 }
 
 interface BootstrapStatus {
+  schoolId?: string;
   requiresFirstRunClaim: boolean;
   smtpConfigured: boolean;
   googleClientIdConfigured: boolean;
@@ -42,6 +45,28 @@ interface AuthSecurityGateProps {
 }
 
 const LOCATION_CONSENT_KEY = 'simpul_sekolah_location_consent_v1';
+const SCHOOL_WORKSPACE_KEY = 'simpul_sekolah_workspace_id_v1';
+
+function readSavedSchoolId(): string {
+  try {
+    return window.localStorage.getItem(SCHOOL_WORKSPACE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSavedSchoolId(val: string): void {
+  try {
+    const clean = val.trim().toLowerCase();
+    if (clean) {
+      window.localStorage.setItem(SCHOOL_WORKSPACE_KEY, clean);
+    } else {
+      window.localStorage.removeItem(SCHOOL_WORKSPACE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 interface SavedLocationConsent {
   granted: true;
@@ -95,7 +120,10 @@ function clearSavedLocationConsent(): void {
 
 export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthenticated }) => {
   const [bootstrap, setBootstrap] = useState<BootstrapStatus | null>(null);
-  const [identifier, setIdentifier] = useState('mc4diaz@gmail.com');
+  const [schoolId, setSchoolId] = useState<string>(() =>
+    typeof window !== 'undefined' ? readSavedSchoolId() : ''
+  );
+  const [identifier, setIdentifier] = useState('');
   const [passcode, setPasscode] = useState('');
   const [location, setLocation] = useState<UserLocation | null>(
     () => readSavedLocationConsent()?.lastLocation ?? null
@@ -119,6 +147,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
 
   // 2FA state
   const [challenge, setChallenge] = useState<{
+    schoolId?: string;
     challengeId: string;
     email: string;
     sentViaSmtp: boolean;
@@ -130,11 +159,34 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
   const [otpInput, setOtpInput] = useState('');
 
   useEffect(() => {
-    fetch('/api/auth/bootstrap-status')
-      .then((r) => r.json())
-      .then((data: BootstrapStatus) => setBootstrap(data))
-      .catch(() => setErrorMsg('Gagal menghubungi server keamanan.'));
-  }, []);
+    const clean = schoolId.trim();
+    writeSavedSchoolId(clean);
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const qs = clean ? `?schoolId=${encodeURIComponent(clean)}` : '';
+      fetch(`/api/auth/bootstrap-status${qs}`, { signal: controller.signal })
+        .then(async (r) => {
+          const data = await r.json();
+          if (!r.ok) {
+            setErrorMsg(data.error || 'Kode Sekolah / NPSN tidak valid.');
+            return;
+          }
+          setErrorMsg((prev) =>
+            prev && /kode sekolah/i.test(prev) ? null : prev
+          );
+          setBootstrap(data as BootstrapStatus);
+        })
+        .catch((err) => {
+          if (err?.name !== 'AbortError') {
+            setErrorMsg('Gagal menghubungi server keamanan.');
+          }
+        });
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [schoolId]);
 
   // Restore saved location consent so returning users do not see the consent screen repeatedly
   useEffect(() => {
@@ -255,7 +307,11 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
       await fetch('/api/security/blocked-attempt', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: identifier, reason }),
+        body: JSON.stringify({
+          schoolId: schoolId.trim() || undefined,
+          email: identifier,
+          reason,
+        }),
       });
     } catch {
       // Best-effort log
@@ -351,6 +407,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          schoolId: schoolId.trim() || undefined,
           email: identifier.trim(),
           identifier: identifier.trim(),
           passcode,
@@ -417,6 +474,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          schoolId: schoolId.trim() || undefined,
           identifier: cleanId,
           email: cleanId,
           password: regPassword,
@@ -453,6 +511,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          schoolId: schoolId.trim() || undefined,
           googleAccessToken,
           consentGranted: true,
           location,
@@ -536,6 +595,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          schoolId: challenge.schoolId || schoolId.trim() || undefined,
           challengeId: challenge.challengeId,
           otp: otpInput.trim(),
         }),
@@ -586,37 +646,37 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
   const locationApproved = locStatus === 'granted' && location !== null;
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4 sm:p-6">
-      <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Institutional Column */}
-        <div className="lg:col-span-5 bg-slate-900 text-white p-7 sm:p-8 flex flex-col justify-between">
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-3 sm:p-6">
+      <div className="w-full max-w-4xl bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12">
+        {/* Left Institutional Column (Compact header bar on smartphone, full panel on tablet/desktop) */}
+        <div className="md:col-span-5 bg-slate-900 text-white px-5 py-4 sm:p-7 flex flex-col justify-between">
           <div>
-            <div className="flex items-center gap-3.5 mb-6">
-              <div className="w-14 h-14 rounded-lg bg-white p-1.5 shrink-0 flex items-center justify-center">
-                <img
-                  src="/src/assets/images/school_emblem_bali_1797560284304.jpg"
-                  alt="Lambang Simpul Sekolah"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
-                />
-              </div>
-              <div>
-                <h1 className="text-lg font-bold tracking-tight text-white">Simpul Sekolah</h1>
-                <p className="text-xs leading-snug text-slate-300">
+            <div className="flex items-center gap-3 md:mb-6">
+              <SimpulSekolahIcon
+                className="w-10 h-10 md:w-14 md:h-14 shrink-0"
+                title="Lambang Simpul Sekolah"
+              />
+              <div className="min-w-0">
+                <h1 className="text-base md:text-lg font-bold tracking-tight text-white">
+                  Simpul Sekolah
+                </h1>
+                <p className="text-[11px] md:text-xs leading-snug text-slate-300">
                   Sistem Informasi Manajemen Pendidikan Utuh dan Lengkap Sekolah
                 </p>
               </div>
             </div>
 
-            <h2 className="text-xl font-semibold text-white mb-3 text-balance">
-              Satu Simpul Terpadu untuk Seluruh Tata Kelola Sekolah
-            </h2>
-            <p className="text-sm text-slate-300 leading-relaxed mb-6">
-              Kelola data pokok siswa dan pegawai ASN/PPPK, surat resmi berkop nasional maupun Aksara Bali dengan tanda tangan digital tersertifikasi, arsip barcode surat masuk/keluar, inventaris sarpras, serta laporan keuangan sekolah dalam satu sistem yang aman dan terenkripsi.
-            </p>
+            <div className="hidden md:block">
+              <h2 className="text-xl font-semibold text-white mb-3 text-balance">
+                Satu Simpul Terpadu untuk Seluruh Tata Kelola Sekolah
+              </h2>
+              <p className="text-sm text-slate-300 leading-relaxed mb-6">
+                Kelola data pokok siswa dan pegawai ASN/PPPK, surat resmi berkop nasional maupun Aksara Bali dengan tanda tangan digital tersertifikasi, arsip barcode surat masuk/keluar, inventaris sarpras, serta laporan keuangan sekolah dalam satu sistem yang aman dan terenkripsi.
+              </p>
+            </div>
           </div>
 
-          <div className="space-y-3 border-t border-slate-800 pt-5 text-xs text-slate-300">
+          <div className="hidden md:block space-y-3 border-t border-slate-800 pt-5 text-xs text-slate-300">
             <div className="flex items-start gap-2.5">
               <Lock className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
               <span>Keamanan berlapis dengan enkripsi brankas AES-256-GCM hingga ke basis data.</span>
@@ -633,7 +693,7 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
         </div>
 
         {/* Right Sequential Step Column */}
-        <div className="lg:col-span-7 p-7 sm:p-9 flex flex-col justify-center">
+        <div className="md:col-span-7 p-5 sm:p-7 md:p-9 flex flex-col justify-center">
           {/* STEP 1: Mandatory Location Consent Only (Hidden automatically once approved) */}
           {!locationApproved && (
             <div className="space-y-5">
@@ -654,14 +714,14 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                <div className="flex flex-col lg:flex-row gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={handleApproveLocation}
                     disabled={locStatus === 'requesting'}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold bg-blue-900 text-white rounded-lg hover:bg-blue-800 transition-colors cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold bg-blue-900 text-white rounded-lg hover:bg-blue-800 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    <MapPin className="w-4 h-4" />
+                    <MapPin className="w-4 h-4 shrink-0" />
                     {locStatus === 'requesting'
                       ? 'Meminta Izin Lokasi...'
                       : 'Setujui & Bagikan Lokasi'}
@@ -693,6 +753,29 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
                   {bootstrap?.requiresFirstRunClaim
                     ? 'Masukkan ID/Email Admin dan buat kata sandi keamanan untuk melanjutkan.'
                     : 'Masukkan ID atau Email terdaftar dan kata sandi Anda, atau masuk dengan Google.'}
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="login-school-id" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Kode Sekolah / NPSN <span className="text-xs font-normal text-slate-400">(pembeda data)</span>
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="login-school-id"
+                    type="text"
+                    value={schoolId}
+                    onChange={(e) => {
+                      setSchoolId(e.target.value);
+                      if (unregisteredAccount) setUnregisteredAccount(null);
+                    }}
+                    placeholder="Contoh: 50103241 atau sdn2-padangsambian"
+                    className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Gunakan NPSN atau kode unik sekolah agar data terpisah aman dari sekolah lain. Kosongkan untuk ruang bawaan.
                 </p>
               </div>
 
@@ -853,6 +936,26 @@ export const AuthSecurityGate: React.FC<AuthSecurityGateProps> = ({ onAuthentica
                   {registerNotice}
                 </div>
               )}
+
+              <div>
+                <label htmlFor="reg-school-id" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Kode Sekolah / NPSN <span className="text-xs font-normal text-slate-400">(pembeda data)</span>
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="reg-school-id"
+                    type="text"
+                    value={schoolId}
+                    onChange={(e) => setSchoolId(e.target.value)}
+                    placeholder="Contoh: 50103241 atau sdn2-padangsambian"
+                    className="w-full pl-9 pr-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Pastikan kode sekolah sama dengan kode yang diberikan Admin/Kepala Sekolah Anda.
+                </p>
+              </div>
 
               <div>
                 <label htmlFor="reg-identifier" className="block text-sm font-medium text-slate-700 mb-1.5">

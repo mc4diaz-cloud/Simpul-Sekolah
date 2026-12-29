@@ -209,7 +209,7 @@ export const StudentSummaryPanel: React.FC<StudentSummaryPanelProps> = ({
   return (
     <div className="space-y-4">
       {/* Configurator & Dimension Selector */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 no-print">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">

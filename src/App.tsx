@@ -25,6 +25,7 @@ import type {
   FinanceEntry,
   AuditLogEntry,
   UserRole,
+  ChangeRequest,
 } from './types/school';
 import { AuthSecurityGate, type AuthenticatedSession } from './components/AuthSecurityGate';
 import { DashboardHome } from './components/DashboardHome';
@@ -42,6 +43,7 @@ import {
   inferNotificationMeta,
   type AppNotification,
 } from './components/ui/NotificationModal';
+import { SimpulSekolahIcon } from './components/ui/SimpulSekolahIcon';
 import { encryptPayloadAES256 } from './utils/cryptoEngine';
 import {
   readGitHubAutoDownloadRecord,
@@ -100,7 +102,15 @@ export default function App() {
           ...(options?.headers || {}),
         },
       });
-      if (res.status === 401 || res.status === 403) {
+      if (res.status === 401) {
+        const err = await res.json().catch(() => ({}));
+        setSession(null);
+        setData(null);
+        setActiveTab('dashboard');
+        showToast(err.error || 'Sesi login telah berakhir. Silakan masuk kembali.');
+        throw new Error(err.error || 'Sesi login telah berakhir.');
+      }
+      if (res.status === 403) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || 'Akses ditolak.');
       }
@@ -110,7 +120,7 @@ export default function App() {
       }
       return res.json();
     },
-    [session]
+    [session, showToast]
   );
 
   const loadSnapshot = useCallback(async () => {
@@ -118,16 +128,30 @@ export default function App() {
     try {
       const snapshot = (await apiFetch('/api/data/snapshot')) as SchoolDatabaseSnapshot;
       setData(snapshot);
-      // Maintain encrypted offline backup in localStorage using AES-256-GCM
-      encryptPayloadAES256(JSON.stringify(snapshot), session.token.slice(0, 24))
-        .then((encrypted) => {
-          localStorage.setItem(`simpul_sekolah_enc_backup_${session.user.id}`, encrypted);
-        })
-        .catch(() => {});
+      // Maintain encrypted offline backup using an unpredictable per-tab sessionStorage secret
+      let backupSecret = '';
+      try {
+        backupSecret = sessionStorage.getItem('simpul_sekolah_backup_key') || '';
+        if (!backupSecret) {
+          const bytes = new Uint8Array(24);
+          crypto.getRandomValues(bytes);
+          backupSecret = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+          sessionStorage.setItem('simpul_sekolah_backup_key', backupSecret);
+        }
+      } catch {
+        backupSecret = '';
+      }
+      if (backupSecret) {
+        encryptPayloadAES256(JSON.stringify(snapshot), backupSecret)
+          .then((encrypted) => {
+            localStorage.setItem(`simpul_sekolah_enc_backup_${session.user.id}`, encrypted);
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal memuat data.');
     }
-  }, [session, apiFetch]);
+  }, [session, apiFetch, showToast]);
 
   useEffect(() => {
     loadSnapshot();
@@ -162,6 +186,25 @@ export default function App() {
     };
   }, [session]);
 
+  // Real-time collaborative data & approval queue sync for all signed-in users
+  useEffect(() => {
+    if (!session) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const es = new EventSource(
+      `/api/collab/stream?token=${encodeURIComponent(session.token)}`
+    );
+    es.onmessage = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        loadSnapshot();
+      }, 250);
+    };
+    return () => {
+      if (timer) clearTimeout(timer);
+      es.close();
+    };
+  }, [session, loadSnapshot]);
+
   // Keyboard shortcut Ctrl/Cmd + K for quick search
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -195,7 +238,14 @@ export default function App() {
     () => data?.letters.filter((l) => l.status === 'Menunggu Persetujuan') || [],
     [data]
   );
-  const pendingApprovalsCount = pendingLetters.length;
+  const pendingChangeRequests = useMemo(
+    () => (data?.changeRequests || []).filter((r) => r.status === 'Menunggu'),
+    [data]
+  );
+  const pendingApprovalsCount =
+    session?.user.role === 'admin'
+      ? pendingLetters.length + pendingChangeRequests.length
+      : pendingLetters.length;
 
   if (!session) {
     return (
@@ -216,20 +266,43 @@ export default function App() {
     { id: 'pegawai', label: 'Data Pegawai', icon: UserCheck, visible: true },
     { id: 'surat', label: 'Surat & Arsip', icon: FileText, visible: true },
     { id: 'inventaris', label: 'Inventaris', icon: Package, visible: true },
-    {
-      id: 'keuangan',
-      label: session.user.role === 'guru' ? 'Cek Aturan BOS' : 'Keuangan & Aturan BOS',
-      icon: Wallet,
-      visible: true,
-    },
+    { id: 'keuangan', label: 'Keuangan & Aturan BOS', icon: Wallet, visible: true },
     { id: 'monitor', label: 'Monitor Admin', icon: Shield, visible: session.user.role === 'admin' },
   ].filter((item) => item.visible);
+
+  const handlePendingResponse = (res: { status?: string; message?: string; request?: ChangeRequest }) => {
+    if (res?.status === 'pending_approval' && res.request) {
+      const reqItem = res.request;
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              changeRequests: [
+                reqItem,
+                ...(prev.changeRequests || []).filter((r) => r.id !== reqItem.id),
+              ],
+            }
+          : prev
+      );
+      showToast(
+        res.message || 'Usulan Anda dikirim ke antrean persetujuan Admin/Kepala Sekolah.',
+        {
+          title: 'Menunggu Persetujuan Admin',
+          variant: 'info',
+          detail: reqItem.summary,
+        }
+      );
+      return true;
+    }
+    return false;
+  };
 
   const handleSaveSchool = async (updated: SchoolProfile) => {
     const res = await apiFetch('/api/school', {
       method: 'PUT',
       body: JSON.stringify(updated),
     });
+    if (handlePendingResponse(res)) return;
     setData((prev) => (prev ? { ...prev, school: res } : prev));
     showToast('Profil & kop surat sekolah diperbarui.');
   };
@@ -240,11 +313,12 @@ export default function App() {
       body: JSON.stringify(student),
     });
     setData((prev) => (prev ? { ...prev, students: [created, ...prev.students] } : prev));
-    showToast('Data siswa ditambahkan & terenkripsi.');
+    showToast('Data siswa ditambahkan & disinkronkan.');
   };
 
   const handleDeleteStudent = async (id: string) => {
-    await apiFetch(`/api/students/${id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/students/${id}`, { method: 'DELETE' });
+    if (handlePendingResponse(res)) return;
     setData((prev) =>
       prev ? { ...prev, students: prev.students.filter((s) => s.id !== id) } : prev
     );
@@ -270,7 +344,8 @@ export default function App() {
   };
 
   const handleDeleteStaff = async (id: string) => {
-    await apiFetch(`/api/staff/${id}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/staff/${id}`, { method: 'DELETE' });
+    if (handlePendingResponse(res)) return;
     setData((prev) =>
       prev ? { ...prev, staff: prev.staff.filter((s) => s.id !== id) } : prev
     );
@@ -326,6 +401,22 @@ export default function App() {
     showToast('Tanda tangan digital tersertifikasi (TTE) berhasil disematkan.');
   };
 
+  const handleDeleteLetter = async (id: string) => {
+    const res = (await apiFetch(`/api/letters/${id}`, { method: 'DELETE' })) as {
+      pendingApproval?: boolean;
+      message?: string;
+    };
+    if (res?.pendingApproval) {
+      showToast(res.message || 'Permintaan hapus surat dikirim ke Admin untuk persetujuan.');
+      await loadSnapshot();
+      return;
+    }
+    setData((prev) =>
+      prev ? { ...prev, letters: prev.letters.filter((l) => l.id !== id) } : prev
+    );
+    showToast('Surat berhasil dihapus dari arsip.');
+  };
+
   const handleAddInventory = async (
     item: Omit<InventoryItem, 'id' | 'createdAt' | 'updatedAt'>
   ) => {
@@ -348,6 +439,15 @@ export default function App() {
     showToast(`Impor Excel inventaris: ${res.updatedCount} diperbarui, ${res.createdCount} ditambahkan.`);
   };
 
+  const handleDeleteInventory = async (id: string) => {
+    const res = await apiFetch(`/api/inventory/${id}`, { method: 'DELETE' });
+    if (handlePendingResponse(res)) return;
+    setData((prev) =>
+      prev ? { ...prev, inventory: prev.inventory.filter((item) => item.id !== id) } : prev
+    );
+    showToast('Barang inventaris dihapus.');
+  };
+
   const handleAddFinance = async (
     entry: Omit<FinanceEntry, 'id' | 'createdAt' | 'updatedAt' | 'status'>
   ) => {
@@ -368,6 +468,52 @@ export default function App() {
     })) as { createdCount: number; updatedCount: number; finance: FinanceEntry[] };
     setData((prev) => (prev ? { ...prev, finance: res.finance } : prev));
     showToast(`Impor Excel keuangan: ${res.updatedCount} diperbarui, ${res.createdCount} ditambahkan.`);
+  };
+
+  const handleDeleteFinance = async (id: string) => {
+    const res = await apiFetch(`/api/finance/${id}`, { method: 'DELETE' });
+    if (handlePendingResponse(res)) return;
+    setData((prev) =>
+      prev ? { ...prev, finance: prev.finance.filter((f) => f.id !== id) } : prev
+    );
+    showToast('Transaksi keuangan dihapus.');
+  };
+
+  const handleRequestSensitiveAccess = async (params: {
+    module: string;
+    targetId: string;
+    targetLabel: string;
+    summary: string;
+  }) => {
+    const res = await apiFetch('/api/change-requests', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'SENSITIVE_ACCESS',
+        ...params,
+      }),
+    });
+    handlePendingResponse(res);
+  };
+
+  const handleResolveChangeRequest = async (
+    id: string,
+    decision: 'Disetujui' | 'Ditolak',
+    reviewNote?: string
+  ) => {
+    await apiFetch(`/api/admin/change-requests/${id}/resolve`, {
+      method: 'PATCH',
+      body: JSON.stringify({ decision, reviewNote }),
+    });
+    await loadSnapshot();
+    showToast(
+      decision === 'Disetujui'
+        ? 'Permintaan disetujui dan perubahan telah diterapkan.'
+        : 'Permintaan telah ditolak.',
+      {
+        title: decision === 'Disetujui' ? 'Disetujui & Diterapkan' : 'Usulan Ditolak',
+        variant: decision === 'Disetujui' ? 'success' : 'warning',
+      }
+    );
   };
 
   const handleCreateUser = async (payload: {
@@ -407,16 +553,11 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-64 bg-white border-r border-slate-200 shrink-0">
+    <div className="min-h-screen bg-slate-50 flex print-app-shell">
+      {/* Desktop & Tablet Sidebar */}
+      <aside className="hidden md:flex md:flex-col w-56 lg:w-64 bg-white border-r border-slate-200 shrink-0 no-print">
         <div className="h-16 px-5 border-b border-slate-200 flex items-center gap-3">
-          <img
-            src="/src/assets/images/school_emblem_bali_1797560284304.jpg"
-            alt="Logo Simpul Sekolah"
-            referrerPolicy="no-referrer"
-            className="w-9 h-9 object-contain shrink-0"
-          />
+          <SimpulSekolahIcon className="w-9 h-9 shrink-0" title="Logo Simpul Sekolah" />
           <div className="min-w-0">
             <span className="block text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
               Simpul Sekolah
@@ -446,13 +587,22 @@ export default function App() {
                   <Icon className="w-4 h-4 shrink-0" />
                   <span>{item.label}</span>
                 </span>
-                {item.id === 'surat' && pendingApprovalsCount > 0 && (
+                {item.id === 'surat' && pendingLetters.length > 0 && (
                   <span
                     className={`text-xs font-mono px-1.5 py-0.5 rounded ${
                       active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
                     }`}
                   >
-                    {pendingApprovalsCount}
+                    {pendingLetters.length}
+                  </span>
+                )}
+                {item.id === 'monitor' && pendingChangeRequests.length > 0 && (
+                  <span
+                    className={`text-xs font-mono px-1.5 py-0.5 rounded ${
+                      active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {pendingChangeRequests.length}
                   </span>
                 )}
               </button>
@@ -460,10 +610,13 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 space-y-2 text-xs text-slate-600">
+        <div className="p-4 border-t border-slate-200 space-y-1.5 text-xs text-slate-600">
           <div className="flex items-center gap-1.5 text-slate-800 font-medium">
             <Lock className="w-3.5 h-3.5 text-green-700 shrink-0" />
-            <span>AES-256-GCM · Lokasi Aktif</span>
+            <span>AES-256-GCM · Terisolasi</span>
+          </div>
+          <div className="truncate font-mono text-[11px] text-blue-900">
+            Ruang: {session.user.schoolId || data?.schoolId || 'primary'}
           </div>
           <div className="truncate font-mono text-[11px] text-slate-500">
             {session.user.email} ({session.user.role})
@@ -471,16 +624,19 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Smartphone Drawer ("Lainnya") */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden flex">
+        <div className="fixed inset-0 z-40 md:hidden flex no-print">
           <div
             className="fixed inset-0 bg-slate-900/40"
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative w-64 bg-white h-full border-r border-slate-200 flex flex-col z-50">
             <div className="h-16 px-5 border-b border-slate-200 flex items-center justify-between">
-              <span className="text-base font-bold text-slate-900">Simpul Sekolah</span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SimpulSekolahIcon className="w-8 h-8 shrink-0" title="Logo Simpul Sekolah" />
+                <span className="text-base font-bold text-slate-900 truncate">Simpul Sekolah</span>
+              </div>
               <button
                 type="button"
                 aria-label="Tutup menu navigasi"
@@ -513,20 +669,32 @@ export default function App() {
                 );
               })}
             </nav>
+            <div className="p-4 border-t border-slate-200 space-y-1.5 text-xs text-slate-600">
+              <div className="flex items-center gap-1.5 text-slate-800 font-medium">
+                <Lock className="w-3.5 h-3.5 text-green-700 shrink-0" />
+                <span>AES-256-GCM · Terisolasi</span>
+              </div>
+              <div className="truncate font-mono text-[11px] text-blue-900">
+                Ruang: {session.user.schoolId || data?.schoolId || 'primary'}
+              </div>
+              <div className="truncate font-mono text-[11px] text-slate-500">
+                {session.user.email} ({session.user.role})
+              </div>
+            </div>
           </aside>
         </div>
       )}
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Clean 3-Zone Top Bar */}
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 print-app-content">
+        {/* Clean 3-Zone Top Bar (compact on smartphone, full search bar on tablet/desktop) */}
+        <header className="h-14 md:h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 shrink-0 no-print">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               aria-label="Buka menu navigasi"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 cursor-pointer"
+              className="md:hidden p-2 -ml-1.5 text-slate-600 hover:text-slate-900 cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -537,17 +705,18 @@ export default function App() {
 
           <button
             type="button"
+            aria-label="Cari siswa, surat, kegiatan"
             onClick={() => setSearchOpen(true)}
-            className="flex items-center gap-2 px-3 py-1.5 border border-slate-200 bg-slate-50 hover:bg-slate-100 rounded-lg text-xs text-slate-600 w-44 sm:w-72 cursor-pointer"
+            className="flex items-center justify-center md:justify-start gap-2 p-2 md:px-3 md:py-1.5 border border-slate-200 bg-slate-50 hover:bg-slate-100 rounded-lg text-xs text-slate-600 md:w-64 lg:w-72 cursor-pointer shrink-0"
           >
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="truncate">Cari siswa, surat, kegiatan...</span>
-            <span className="hidden sm:inline ml-auto font-mono text-[10px] text-slate-400">
+            <Search className="w-4 h-4 md:w-3.5 md:h-3.5 text-slate-500 md:text-slate-400 shrink-0" />
+            <span className="hidden md:inline truncate">Cari siswa, surat, kegiatan...</span>
+            <span className="hidden lg:inline ml-auto font-mono text-[10px] text-slate-400">
               Ctrl+K
             </span>
           </button>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
               aria-label="Buka pusat notifikasi"
@@ -564,19 +733,21 @@ export default function App() {
 
             <button
               type="button"
+              aria-label="Keluar dari aplikasi"
               onClick={() => {
                 setSession(null);
                 setData(null);
+                setActiveTab('dashboard');
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 text-xs font-medium text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 p-2 md:px-3 md:py-1.5 border border-slate-300 text-xs font-medium text-slate-700 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              Keluar
+              <LogOut className="w-4 h-4 md:w-3.5 md:h-3.5" />
+              <span className="hidden md:inline">Keluar</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-5 md:p-6 pb-20 md:pb-6 max-w-7xl w-full mx-auto print-app-main">
           {!data ? (
             <div className="space-y-4">
               <div className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
@@ -605,6 +776,7 @@ export default function App() {
               {activeTab === 'sekolah' && (
                 <SchoolDataModule
                   school={data.school}
+                  schoolId={session.user.schoolId || data.schoolId || 'primary'}
                   role={session.user.role}
                   authToken={session.token}
                   githubSyncStatus={githubSyncStatus}
@@ -623,6 +795,7 @@ export default function App() {
                   onAddStudent={handleAddStudent}
                   onDeleteStudent={handleDeleteStudent}
                   onImportStudents={handleImportStudents}
+                  onRequestSensitiveAccess={handleRequestSensitiveAccess}
                 />
               )}
               {activeTab === 'pegawai' && (
@@ -633,6 +806,7 @@ export default function App() {
                   onAddStaff={handleAddStaff}
                   onDeleteStaff={handleDeleteStaff}
                   onImportStaff={handleImportStaff}
+                  onRequestSensitiveAccess={handleRequestSensitiveAccess}
                 />
               )}
               {activeTab === 'surat' && (
@@ -647,6 +821,7 @@ export default function App() {
                   onCreateLetter={handleCreateLetter}
                   onApproveLetter={handleApproveLetter}
                   onSignLetter={handleSignLetter}
+                  onDeleteLetter={handleDeleteLetter}
                 />
               )}
               {activeTab === 'inventaris' && (
@@ -655,6 +830,7 @@ export default function App() {
                   role={session.user.role}
                   onAddInventory={handleAddInventory}
                   onImportInventory={handleImportInventory}
+                  onDeleteInventory={handleDeleteInventory}
                 />
               )}
               {activeTab === 'keuangan' && (
@@ -664,6 +840,7 @@ export default function App() {
                   role={session.user.role}
                   onAddFinance={handleAddFinance}
                   onImportFinance={handleImportFinance}
+                  onDeleteFinance={handleDeleteFinance}
                 />
               )}
               {activeTab === 'monitor' && (
@@ -671,17 +848,70 @@ export default function App() {
                   auditLogs={data.auditLogs}
                   users={data.users}
                   weeklyReports={data.weeklyReports}
+                  changeRequests={data.changeRequests || []}
                   role={session.user.role}
+                  currentUserEmail={session.user.email}
                   sseConnected={sseConnected}
                   onCreateUser={handleCreateUser}
                   onUpdateUserRole={handleUpdateUserRole}
                   onSendWeeklyReport={handleSendWeeklyReport}
+                  onResolveChangeRequest={handleResolveChangeRequest}
                 />
               )}
             </>
           )}
         </main>
       </div>
+
+      {/* Smartphone Fixed Bottom Navigation Bar */}
+      <nav
+        aria-label="Navigasi utama smartphone"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex items-center justify-around px-1 pt-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] no-print"
+      >
+        {(
+          [
+            { id: 'dashboard', label: 'Dasbor' },
+            { id: 'siswa', label: 'Siswa' },
+            { id: 'surat', label: 'Surat' },
+            { id: 'keuangan', label: 'Keuangan' },
+          ] as const
+        ).map((tab) => {
+          const item = navItems.find((n) => n.id === tab.id);
+          if (!item) return null;
+          const Icon = item.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 flex-1 py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
+                active ? 'text-blue-900 font-semibold' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate">{tab.label}</span>
+              {tab.id === 'surat' && pendingLetters.length > 0 && (
+                <span className="absolute top-0 right-1/4 min-w-[14px] h-[14px] px-1 rounded-full bg-amber-600 text-white text-[9px] font-mono font-semibold flex items-center justify-center">
+                  {pendingLetters.length > 9 ? '9+' : pendingLetters.length}
+                </span>
+              )}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className={`flex flex-col items-center justify-center gap-0.5 flex-1 py-1 rounded-lg text-[10px] font-medium cursor-pointer ${
+            ['sekolah', 'pegawai', 'inventaris', 'monitor'].includes(activeTab)
+              ? 'text-blue-900 font-semibold'
+              : 'text-slate-500'
+          }`}
+        >
+          <Menu className="w-4 h-4 shrink-0" />
+          <span>Lainnya</span>
+        </button>
+      </nav>
 
       {searchOpen && data && (
         <QuickSearchPalette
@@ -697,6 +927,8 @@ export default function App() {
         open={notifCenterOpen}
         onClose={() => setNotifCenterOpen(false)}
         pendingLetters={pendingLetters}
+        changeRequests={data?.changeRequests || []}
+        isAdmin={session.user.role === 'admin'}
         recentLogs={data?.auditLogs || []}
         onNavigateTab={setActiveTab}
       />

@@ -324,7 +324,7 @@ export const BosCompliancePanel: React.FC<BosCompliancePanelProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 print-grid-3 print-avoid-break">
           {/* Card 1: Min 10% Buku */}
           <div className="border border-slate-200 rounded-lg p-4 space-y-2">
             <div className="flex items-center justify-between">
@@ -448,7 +448,7 @@ export const BosCompliancePanel: React.FC<BosCompliancePanelProps> = ({
               value={ruleSearch}
               onChange={(e) => setRuleSearch(e.target.value)}
               placeholder="Cari aturan (mis: buku, honor, gedung, internet)..."
-              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg w-64"
+              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg w-full sm:w-64"
             />
             <div className="inline-flex border border-slate-200 rounded-lg overflow-hidden text-xs">
               {(

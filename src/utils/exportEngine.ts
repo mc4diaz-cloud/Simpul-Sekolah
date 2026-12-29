@@ -11,10 +11,12 @@ import {
   TableRow,
   TableCell,
   WidthType,
+  ImageRun,
   convertMillimetersToTwip,
 } from 'docx';
 import type { OfficialLetter, SchoolProfile, PaperSize, FinanceEntry } from '../types/school';
 import { formatRupiah } from './schoolLogic';
+import { buildSchoolKopData, isSafeEmblemUrl } from './aksaraBali';
 
 export function exportToExcel(
   sheetName: string,
@@ -43,78 +45,138 @@ function getPaperDimensionsMM(size: PaperSize): { width: number; height: number 
   return size === 'F4' ? { width: 215, height: 330 } : { width: 210, height: 297 };
 }
 
+async function loadImageElement(src?: string): Promise<HTMLImageElement | null> {
+  if (!src || !isSafeEmblemUrl(src)) return null;
+  try {
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = src;
+    });
+  } catch {
+    return null;
+  }
+}
+
+function drawImageContain(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number
+): void {
+  const ratio = Math.min(boxW / img.width, boxH / img.height);
+  const drawW = img.width * ratio;
+  const drawH = img.height * ratio;
+  const drawX = boxX + (boxW - drawW) / 2;
+  const drawY = boxY + (boxH - drawH) / 2;
+  ctx.drawImage(img, drawX, drawY, drawW, drawH);
+}
+
+async function fetchEmblemBytes(src?: string): Promise<{ data: Uint8Array; type: 'png' | 'jpg' } | null> {
+  if (!src || !isSafeEmblemUrl(src)) return null;
+  try {
+    const res = await fetch(src);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const type = blob.type.includes('jpeg') || blob.type.includes('jpg') ? 'jpg' : 'png';
+    return { data: buf, type };
+  } catch {
+    return null;
+  }
+}
+
 async function renderKopToCanvasDataUrl(
   school: SchoolProfile,
   kopStyle: OfficialLetter['kopStyle']
 ): Promise<string | null> {
   if (typeof document === 'undefined') return null;
 
+  try {
+    if ('fonts' in document && document.fonts?.ready) {
+      await document.fonts.ready;
+    }
+  } catch {
+    // Proceed with fallback system fonts if font loading API is unavailable
+  }
+
+  const kop = buildSchoolKopData(school);
+  const showAksara = kopStyle === 'aksara_bali';
+
   const canvas = document.createElement('canvas');
   canvas.width = 1600;
-  canvas.height = kopStyle === 'aksara_bali' ? 350 : 280;
+  canvas.height = showAksara ? 390 : 280;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Try loading logo
-  if (school.logoUrl) {
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.crossOrigin = 'anonymous';
-        el.onload = () => resolve(el);
-        el.onerror = reject;
-        el.src = school.logoUrl;
-      });
-      ctx.drawImage(img, 36, 26, 175, 175);
-    } catch {
-      // Skip logo if unavailable
-    }
+  const [dinasImg, schoolImg] = await Promise.all([
+    loadImageElement(school.logoDinasUrl),
+    loadImageElement(school.logoUrl),
+  ]);
+
+  const logoSize = showAksara ? 190 : 175;
+  const logoY = Math.round((canvas.height - 26 - logoSize) / 2);
+
+  if (dinasImg) {
+    drawImageContain(ctx, dinasImg, 36, logoY, logoSize, logoSize);
+  }
+  if (schoolImg) {
+    drawImageContain(ctx, schoolImg, canvas.width - 36 - logoSize, logoY, logoSize, logoSize);
   }
 
-  const centerX = 870;
+  const centerX = canvas.width / 2;
   ctx.fillStyle = '#0f172a';
   ctx.textAlign = 'center';
 
-  let y = 52;
-  if (kopStyle === 'aksara_bali') {
+  let y = showAksara ? 48 : 56;
+  if (showAksara) {
     ctx.font = '600 26px "Noto Sans Balinese", sans-serif';
-    ctx.fillText(school.aksaraBaliInstansi, centerX, y);
+    ctx.fillText(kop.aksaraPemda, centerX, y);
     y += 32;
   }
   ctx.font = '700 28px "Plus Jakarta Sans", Arial, sans-serif';
-  ctx.fillText(school.instansiInduk.toUpperCase(), centerX, y);
-  y += kopStyle === 'aksara_bali' ? 36 : 38;
+  ctx.fillText(kop.pemdaText, centerX, y);
+  y += showAksara ? 36 : 38;
 
-  if (kopStyle === 'aksara_bali') {
+  if (showAksara) {
     ctx.font = '600 23px "Noto Sans Balinese", sans-serif';
-    ctx.fillText(school.aksaraBaliDinas, centerX, y);
+    ctx.fillText(kop.aksaraDinas, centerX, y);
     y += 30;
   }
   ctx.font = '700 25px "Plus Jakarta Sans", Arial, sans-serif';
-  ctx.fillText(school.dinasPendidikan.toUpperCase(), centerX, y);
-  y += kopStyle === 'aksara_bali' ? 38 : 40;
+  ctx.fillText(kop.dinasDetailText, centerX, y);
+  y += showAksara ? 38 : 40;
 
-  if (kopStyle === 'aksara_bali') {
+  if (showAksara) {
     ctx.font = '700 27px "Noto Sans Balinese", sans-serif';
-    ctx.fillText(school.aksaraBaliSekolah, centerX, y);
+    ctx.fillText(kop.aksaraSekolah, centerX, y);
     y += 34;
   }
   ctx.font = '800 32px "Plus Jakarta Sans", Arial, sans-serif';
-  ctx.fillText(school.namaSekolah.toUpperCase(), centerX, y);
-  y += 30;
+  ctx.fillText(kop.sekolahText, centerX, y);
+  y += showAksara ? 32 : 30;
+
+  if (showAksara && kop.aksaraAlamatTelp) {
+    ctx.font = '400 19px "Noto Sans Balinese", sans-serif';
+    ctx.fillStyle = '#334155';
+    ctx.fillText(kop.aksaraAlamatTelp, centerX, y);
+    y += 26;
+  }
 
   ctx.font = '400 20px "DM Sans", Arial, sans-serif';
   ctx.fillStyle = '#334155';
-  ctx.fillText(
-    `${school.alamat}, ${school.kecamatan}, ${school.kabupatenKota} ${school.kodePos} · Telp. ${school.telepon}`,
-    centerX,
-    y
-  );
+  ctx.fillText(kop.alamatTelpText, centerX, y);
   y += 24;
-  ctx.fillText(`Pos-el: ${school.email} · Laman: ${school.website} · NPSN: ${school.npsn}`, centerX, y);
+  if (kop.contactLine2) {
+    ctx.fillText(kop.contactLine2, centerX, y);
+  }
 
   // Double official border line
   const lineY = canvas.height - 20;
@@ -164,11 +226,16 @@ export async function exportLetterToPDF(
     y += 10;
   }
 
-  const formattedDate = new Date(letter.tanggalSurat + 'T00:00:00').toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
+  const rawDate = (letter.tanggalSurat || '').trim();
+  const parsedDate = rawDate ? new Date(`${rawDate}T00:00:00`) : null;
+  const formattedDate =
+    parsedDate && !Number.isNaN(parsedDate.getTime())
+      ? parsedDate.toLocaleDateString('id-ID', {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+        })
+      : rawDate || '-';
 
   if (letter.kategoriFormat && letter.kategoriFormat !== 'surat_dinas') {
     doc.setFont('helvetica', 'bold');
@@ -287,68 +354,142 @@ export async function exportLetterToWord(
 ): Promise<void> {
   const { width, height } = getPaperDimensionsMM(letter.ukuranKertas);
 
-  const headerParagraphs: Paragraph[] = [];
-  if (letter.kopStyle === 'aksara_bali') {
-    headerParagraphs.push(
+  const kop = buildSchoolKopData(school);
+  const showAksara = letter.kopStyle === 'aksara_bali';
+  const [dinasBytes, schoolBytes] = await Promise.all([
+    fetchEmblemBytes(school.logoDinasUrl),
+    fetchEmblemBytes(school.logoUrl),
+  ]);
+
+  const kopCenterParagraphs: Paragraph[] = [];
+  if (showAksara) {
+    kopCenterParagraphs.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        children: [new TextRun({ text: school.aksaraBaliInstansi, size: 22, font: 'Noto Sans Balinese' })],
+        children: [new TextRun({ text: kop.aksaraPemda, size: 22, font: 'Noto Sans Balinese' })],
       })
     );
   }
-  headerParagraphs.push(
+  kopCenterParagraphs.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      children: [new TextRun({ text: school.instansiInduk.toUpperCase(), bold: true, size: 24 })],
+      children: [new TextRun({ text: kop.pemdaText, bold: true, size: 24 })],
     })
   );
-  if (letter.kopStyle === 'aksara_bali') {
-    headerParagraphs.push(
+  if (showAksara) {
+    kopCenterParagraphs.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        children: [new TextRun({ text: school.aksaraBaliDinas, size: 20, font: 'Noto Sans Balinese' })],
+        children: [new TextRun({ text: kop.aksaraDinas, size: 20, font: 'Noto Sans Balinese' })],
       })
     );
   }
-  headerParagraphs.push(
+  kopCenterParagraphs.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      children: [new TextRun({ text: school.dinasPendidikan.toUpperCase(), bold: true, size: 22 })],
+      children: [new TextRun({ text: kop.dinasDetailText, bold: true, size: 22 })],
     })
   );
-  if (letter.kopStyle === 'aksara_bali') {
-    headerParagraphs.push(
+  if (showAksara) {
+    kopCenterParagraphs.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
-        children: [new TextRun({ text: school.aksaraBaliSekolah, bold: true, size: 22, font: 'Noto Sans Balinese' })],
+        children: [
+          new TextRun({ text: kop.aksaraSekolah, bold: true, size: 22, font: 'Noto Sans Balinese' }),
+        ],
       })
     );
   }
-  headerParagraphs.push(
+  kopCenterParagraphs.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      children: [new TextRun({ text: school.namaSekolah.toUpperCase(), bold: true, size: 28 })],
-    }),
+      children: [new TextRun({ text: kop.sekolahText, bold: true, size: 28 })],
+    })
+  );
+  if (showAksara && kop.aksaraAlamatTelp) {
+    kopCenterParagraphs.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [new TextRun({ text: kop.aksaraAlamatTelp, size: 17, font: 'Noto Sans Balinese' })],
+      })
+    );
+  }
+  kopCenterParagraphs.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      border: {
-        bottom: { style: BorderStyle.DOUBLE, size: 12, color: '0F172A' },
-      },
-      spacing: { after: 240 },
+      children: [new TextRun({ text: kop.alamatTelpText, size: 18, color: '334155' })],
+    })
+  );
+  if (kop.contactLine2) {
+    kopCenterParagraphs.push(
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [new TextRun({ text: kop.contactLine2, size: 17, color: '475569' })],
+      })
+    );
+  }
+
+  const noBorder = {
+    top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    bottom: { style: BorderStyle.DOUBLE, size: 12, color: '0F172A' },
+  };
+
+  const makeLogoCell = (bytes: { data: Uint8Array; type: 'png' | 'jpg' } | null) =>
+    new TableCell({
+      width: { size: 14, type: WidthType.PERCENTAGE },
+      borders: noBorder,
       children: [
-        new TextRun({
-          text: `${school.alamat}, ${school.kecamatan}, ${school.kabupatenKota} ${school.kodePos} · Telp. ${school.telepon} · Email: ${school.email}`,
-          size: 18,
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: bytes
+            ? [
+                new ImageRun({
+                  data: bytes.data,
+                  type: bytes.type,
+                  transformation: { width: 68, height: 68 },
+                }),
+              ]
+            : [],
         }),
       ],
-    })
-  );
+    });
 
-  const formattedDate = new Date(letter.tanggalSurat + 'T00:00:00').toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
+  const kopTable = new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    rows: [
+      new TableRow({
+        children: [
+          makeLogoCell(dinasBytes),
+          new TableCell({
+            width: { size: 72, type: WidthType.PERCENTAGE },
+            borders: noBorder,
+            children: kopCenterParagraphs,
+          }),
+          makeLogoCell(schoolBytes),
+        ],
+      }),
+    ],
   });
+
+  const headerParagraphs: Paragraph[] = [
+    new Paragraph({
+      spacing: { after: 180 },
+      children: [],
+    }),
+  ];
+
+  const rawDate = (letter.tanggalSurat || '').trim();
+  const parsedDate = rawDate ? new Date(`${rawDate}T00:00:00`) : null;
+  const formattedDate =
+    parsedDate && !Number.isNaN(parsedDate.getTime())
+      ? parsedDate.toLocaleDateString('id-ID', {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+        })
+      : rawDate || '-';
 
   const metaTable = new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
@@ -446,6 +587,7 @@ export async function exportLetterToWord(
           },
         },
         children: [
+          kopTable,
           ...headerParagraphs,
           ...(letter.kategoriFormat && letter.kategoriFormat !== 'surat_dinas'
             ? [
@@ -513,7 +655,7 @@ export async function exportLetterToWord(
   a.href = url;
   a.download = `Surat_${safeFile}_${letter.ukuranKertas}.docx`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function exportFinanceReportToPDF(
@@ -528,8 +670,12 @@ export function exportFinanceReportToPDF(
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text(`LAPORAN KEUANGAN SEKOLAH — ${school.namaSekolah}`, marginX, y);
-  y += 6;
+  const titleLines = doc.splitTextToSize(
+    `LAPORAN KEUANGAN SEKOLAH — ${school.namaSekolah}`,
+    width - marginX * 2
+  );
+  doc.text(titleLines, marginX, y);
+  y += titleLines.length * 5.5 + 1.5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.text(`NPSN: ${school.npsn} · Ukuran Kertas: ${paperSize} · Dicetak: ${new Date().toLocaleDateString('id-ID')}`, marginX, y);
@@ -566,6 +712,10 @@ export function exportFinanceReportToPDF(
     y += 5.5;
   }
 
+  if (y > height - 34) {
+    doc.addPage([width, height]);
+    y = 20;
+  }
   y += 5;
   doc.line(marginX, y, width - marginX, y);
   y += 6;

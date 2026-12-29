@@ -32,8 +32,211 @@
   }
 }
 
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@page f4 {
+  size: 215mm 330mm;
+  margin: 12mm;
+}
+
 @media print {
-  .no-print {
+  *, *::before, *::after {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print,
+  [role="dialog"],
+  [aria-modal="true"] {
+    display: none !important;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  /* Lock general app views (dashboard, tables, summaries, finance, etc.) to a consistent desktop print canvas */
+  html:not(:has(.print-letter-sheet)),
+  body:not(:has(.print-letter-sheet)) {
+    width: 1024px !important;
+    min-width: 1024px !important;
+    max-width: none !important;
+    font-size: 13px !important;
+  }
+
+  /* Keep official letter sheets true-to-scale on A4/F4 paper without desktop shrink */
+  html:has(.print-letter-sheet),
+  body:has(.print-letter-sheet) {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+
+  .print-app-shell {
+    display: block !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .print-app-content,
+  .print-app-main {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  /* Reset scroll/clip containers so multi-column tables print completely without clipping */
+  .overflow-x-auto,
+  .overflow-y-auto,
+  .overflow-hidden,
+  [class*="max-h-"] {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  thead {
+    display: table-header-group !important;
+  }
+
+  tr,
+  img,
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .shadow-sm,
+  .shadow,
+  .shadow-md,
+  .shadow-lg,
+  .shadow-xl,
+  .shadow-2xl {
+    box-shadow: none !important;
+  }
+
+  /* Explicit desktop layout locks so narrow/mobile print media never collapses grids or rows */
+  .print-grid-2 {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .print-grid-3 {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+
+  .print-grid-4 {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+
+  .print-grid-12 {
+    display: grid !important;
+    grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+  }
+
+  .print-col-5 {
+    grid-column: span 5 / span 5 !important;
+  }
+
+  .print-col-7 {
+    grid-column: span 7 / span 7 !important;
+  }
+
+  .print-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+  }
+
+  .print-row-start {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+  }
+
+  /* Official Letter Sheet desktop print fidelity */
+  .print-letter-layout {
+    display: block !important;
+  }
+
+  .print-letter-wrapper {
+    display: block !important;
+    width: 100% !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .print-letter-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 8mm 10mm !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+  }
+
+  .print-paper-f4 {
+    page: f4;
+  }
+
+  .print-kop-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 16px !important;
+  }
+
+  .print-kop-emblem {
+    width: 64px !important;
+    height: 64px !important;
+  }
+
+  .print-letter-sig-box {
+    width: 18rem !important;
+    max-width: none !important;
+  }
+
+  .print-letter-meta-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    gap: 16px !important;
+  }
+
+  .print-desktop-only {
+    display: block !important;
+  }
+
+  .print-mobile-only {
     display: none !important;
   }
 }

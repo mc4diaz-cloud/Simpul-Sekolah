@@ -71,8 +71,12 @@ describe('Prisma Postgres Relational Adapter & RLS Schema (Opsi B)', () => {
       sql: `SELECT set_config('app.user_email', $1, true)`,
       params: ['guru.bos@sekolah.id'],
     });
-    expect(calls[4].sql).toBe('SELECT * FROM public.finance');
-    expect(calls[5].sql).toBe('COMMIT');
+    expect(calls[4]).toEqual({
+      sql: `SELECT set_config('app.school_id', $1, true)`,
+      params: ['primary'],
+    });
+    expect(calls[5].sql).toBe('SELECT * FROM public.finance');
+    expect(calls[6].sql).toBe('COMMIT');
   });
 
   it('rolls back RLS transaction on error', async () => {
@@ -153,7 +157,7 @@ describe('Prisma Postgres Relational Adapter & RLS Schema (Opsi B)', () => {
     }
   });
 
-  it('ships complete prisma/schema.sql enforcing FORCE ROW LEVEL SECURITY on all 11 tables', () => {
+  it('ships complete prisma/schema.sql enforcing FORCE ROW LEVEL SECURITY on all 12 tables', () => {
     const schemaPath = path.resolve(process.cwd(), 'prisma', 'schema.sql');
     const sql = fs.readFileSync(schemaPath, 'utf8');
 
@@ -169,6 +173,7 @@ describe('Prisma Postgres Relational Adapter & RLS Schema (Opsi B)', () => {
       'audit_logs',
       'weekly_reports',
       'auth_2fa_challenges',
+      'change_requests',
     ];
 
     for (const table of tables) {
@@ -177,18 +182,41 @@ describe('Prisma Postgres Relational Adapter & RLS Schema (Opsi B)', () => {
       expect(sql).toContain(`ALTER TABLE public.${table} FORCE ROW LEVEL SECURITY;`);
     }
 
-    // Finance SELECT policy strictly excludes 'guru'
+    // Finance SELECT policy allows collaborative read access for all authenticated school roles
     const financeReadMatch = sql.match(/CREATE POLICY finance_read[\s\S]*?;/);
     expect(financeReadMatch).not.toBeNull();
-    expect(financeReadMatch![0]).not.toContain("'guru'");
+    expect(financeReadMatch![0]).toContain("'admin'");
+    expect(financeReadMatch![0]).toContain("'bendahara'");
+    expect(financeReadMatch![0]).toContain("'operator'");
+    expect(financeReadMatch![0]).toContain("'guru'");
 
     // Audit logs are strictly append-only (no UPDATE or DELETE policies)
     expect(sql).not.toContain('CREATE POLICY audit_logs_update');
     expect(sql).not.toContain('CREATE POLICY audit_logs_delete');
 
-    // Parameterized session context helper functions exist
+    // Parameterized session context helper functions exist (including multi-school tenant isolation)
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.app_current_role()');
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.app_current_user_id()');
     expect(sql).toContain('CREATE OR REPLACE FUNCTION public.app_current_email()');
+    expect(sql).toContain('CREATE OR REPLACE FUNCTION public.app_current_school_id()');
+
+    // Every tenant-owned table must carry school_id and enforce it inside RLS policies
+    const tenantTables = [
+      'students',
+      'staff',
+      'letters',
+      'inventory',
+      'finance',
+      'app_users',
+      'audit_logs',
+      'weekly_reports',
+      'auth_2fa_challenges',
+      'change_requests',
+    ];
+    for (const table of tenantTables) {
+      expect(sql).toContain(`ALTER TABLE public.${table} ADD COLUMN IF NOT EXISTS school_id text NOT NULL DEFAULT 'primary';`);
+    }
+    expect(sql).toContain('school_id = public.app_current_school_id()');
+    expect(sql).toContain('CREATE UNIQUE INDEX IF NOT EXISTS idx_app_users_school_email ON public.app_users(school_id, LOWER(email));');
   });
 });

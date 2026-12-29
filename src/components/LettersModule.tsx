@@ -12,8 +12,10 @@ import {
   FileSpreadsheet,
   Plus,
   Camera,
+  Trash2,
 } from 'lucide-react';
 import { ModalSelect } from './ui/ModalSelect';
+import { ConfirmDialog } from './ui/ConfirmDialog';
 import type {
   OfficialLetter,
   SchoolProfile,
@@ -25,9 +27,14 @@ import type {
   LetterDirection,
   LetterFormatCategory,
 } from '../types/school';
-import { generateOfficialLetterNumber } from '../utils/schoolLogic';
+import {
+  deriveSchoolShortCode,
+  generateDocumentReferenceCode,
+  generateOfficialLetterNumber,
+} from '../utils/schoolLogic';
 import { signOfficialDocumentECDSA, verifyOfficialDocumentECDSA } from '../utils/cryptoEngine';
 import { exportLetterToPDF, exportLetterToWord, exportToExcel } from '../utils/exportEngine';
+import { buildSchoolKopData, isSafeEmblemUrl } from '../utils/aksaraBali';
 import {
   LETTER_TEMPLATES,
   buildLetterTemplateDraft,
@@ -47,6 +54,18 @@ interface LettersModuleProps {
   ) => Promise<void>;
   onApproveLetter: (id: string, status: 'Disetujui' | 'Ditolak', note?: string) => Promise<void>;
   onSignLetter: (id: string, signature: NonNullable<OfficialLetter['digitalSignature']>) => Promise<void>;
+  onDeleteLetter?: (id: string) => Promise<void>;
+}
+
+function formatTanggalSuratId(raw?: string): string {
+  if (!raw || !raw.trim()) return '-';
+  const parsed = new Date(`${raw.trim()}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return parsed.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
 }
 
 const KLASIFIKASI_OPTIONS = [
@@ -68,16 +87,21 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
   onCreateLetter,
   onApproveLetter,
   onSignLetter,
+  onDeleteLetter,
 }) => {
   const [filterArah, setFilterArah] = useState<'semua' | LetterDirection>('semua');
   const [selectedId, setSelectedId] = useState<string>(letters[0]?.id || '');
   const [showComposer, setShowComposer] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<OfficialLetter | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   // Barcode scanner state
   const [barcodeInput, setBarcodeInput] = useState('');
   const [scanMessage, setScanMessage] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scanTimerRef = useRef<number | null>(null);
 
   // Composer state
   const [templateId, setTemplateId] = useState<LetterTemplateId>('surat_kustom');
@@ -87,7 +111,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
   const [selectedStaffId, setSelectedStaffId] = useState<string>('');
   const [arah, setArah] = useState<LetterDirection>('keluar');
   const [klasifikasiKode, setKlasifikasiKode] = useState('421.2');
-  const [tanggalSurat, setTanggalSurat] = useState('2026-12-17');
+  const [tanggalSurat, setTanggalSurat] = useState(() => new Date().toISOString().slice(0, 10));
   const [nomorManual, setNomorManual] = useState(false);
   const [manualNumberText, setManualNumberText] = useState('');
   const [kopStyle, setKopStyle] = useState<KopStyle>('aksara_bali');
@@ -160,11 +184,29 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
     }
   };
 
+  const stopCameraScanner = () => {
+    if (scanTimerRef.current !== null) {
+      window.clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    const stream = streamRef.current || (videoRef.current?.srcObject as MediaStream | null);
+    stream?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCameraScanner();
+    };
+  }, []);
+
   const toggleCameraScanner = async () => {
     if (cameraActive) {
-      const stream = videoRef.current?.srcObject as MediaStream | null;
-      stream?.getTracks().forEach((t) => t.stop());
-      setCameraActive(false);
+      stopCameraScanner();
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -173,6 +215,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      streamRef.current = stream;
       setCameraActive(true);
       setTimeout(() => {
         if (videoRef.current) {
@@ -180,6 +223,39 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
           videoRef.current.play().catch(() => {});
         }
       }, 50);
+
+      const BarcodeDetectorCtor = (
+        window as unknown as {
+          BarcodeDetector?: new (opts?: { formats?: string[] }) => {
+            detect: (el: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
+          };
+        }
+      ).BarcodeDetector;
+
+      if (BarcodeDetectorCtor) {
+        const detector = new BarcodeDetectorCtor({
+          formats: ['code_128', 'code_39', 'qr_code', 'ean_13'],
+        });
+        scanTimerRef.current = window.setInterval(() => {
+          const video = videoRef.current;
+          if (!video || video.readyState < 2) return;
+          detector
+            .detect(video)
+            .then((codes) => {
+              const value = codes.find((c) => c.rawValue)?.rawValue;
+              if (value) {
+                setBarcodeInput(value);
+                handleBarcodeLookup(value);
+                stopCameraScanner();
+              }
+            })
+            .catch(() => {});
+        }, 450);
+      } else {
+        setScanMessage(
+          'Browser ini belum mendukung pembaca barcode kamera otomatis. Arahkan barcode lalu gunakan input manual atau scanner USB.'
+        );
+      }
     } catch {
       setScanMessage('Izin kamera ditolak. Gunakan input barcode manual atau scanner USB.');
     }
@@ -228,7 +304,9 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
         templateId,
         kategoriFormat,
         judulDokumen: judulDokumen.trim() || undefined,
-        barcodeCode: barcodeInput.trim() || `SDN1-${Date.now().toString().slice(-6)}`,
+        barcodeCode:
+          barcodeInput.trim() ||
+          generateDocumentReferenceCode(deriveSchoolShortCode(school)),
         klasifikasiKode,
         nomorUrut: nextNomorUrut,
         nomorSurat: effectiveNomorSurat.trim(),
@@ -301,7 +379,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
   return (
     <div className="space-y-5">
       {/* Top Action & Barcode Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 no-print">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900">
@@ -345,7 +423,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
                   handleBarcodeLookup();
                 }
               }}
-              placeholder="Pindai barcode / ketik kode surat masuk atau keluar (contoh: SDN1-2026-001-KLR)..."
+              placeholder="Pindai barcode / ketik kode surat masuk atau keluar (contoh: SKL-20260001)..."
               className="w-full pl-9 pr-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-900"
             />
           </div>
@@ -384,7 +462,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
 
       {/* Composer Modal/Card */}
       {showComposer && (
-        <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <form onSubmit={handleCreate} className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 no-print">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h3 className="text-base font-bold text-slate-900">
               Formulir Surat Dinas & Penomoran Pemerintah
@@ -659,9 +737,9 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
       )}
 
       {/* Split Archive List + Document Preview Studio */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start print-letter-layout">
         {/* Left List */}
-        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden no-print">
           <div className="p-3 border-b border-slate-200 flex items-center gap-1 bg-slate-50">
             {(['semua', 'keluar', 'masuk'] as const).map((tab) => (
               <button
@@ -716,7 +794,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
         </div>
 
         {/* Right Preview & Actions */}
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-6 space-y-5 print-letter-wrapper">
           {!activeLetter ? (
             <div className="py-12 text-center text-sm text-slate-500">
               Pilih surat di panel kiri untuk melihat pratinjau cetak dan ekspor dokumen.
@@ -724,7 +802,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
           ) : (
             <>
               {/* Action Controls Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 no-print">
                 <div className="flex flex-wrap items-center gap-2">
                   {role === 'admin' && activeLetter.status === 'Menunggu Persetujuan' && (
                     <>
@@ -773,6 +851,14 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Cetak ({activeLetter.ukuranKertas})
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => exportLetterToPDF(activeLetter, school, qrDataUrl)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 text-slate-800 text-xs font-medium rounded-lg hover:bg-slate-50 cursor-pointer"
                   >
@@ -787,45 +873,93 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
                     <Download className="w-3.5 h-3.5 text-blue-700" />
                     Ekspor Word ({activeLetter.ukuranKertas})
                   </button>
+                  {onDeleteLetter && (
+                    <button
+                      type="button"
+                      onClick={() => setPendingDelete(activeLetter)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-red-200 text-red-700 text-xs font-medium rounded-lg hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {role === 'admin' ? 'Hapus' : 'Ajukan Hapus'}
+                    </button>
+                  )}
                 </div>
               </div>
 
               {verifyBadge && (
-                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-800">
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs font-mono text-slate-800 no-print">
                   {verifyBadge}
                 </div>
               )}
 
               {/* Paper Print Preview */}
-              <div className="border border-slate-300 rounded-lg p-6 sm:p-8 bg-white text-slate-900 space-y-5">
+              <div
+                className={`border border-slate-300 rounded-lg p-4 sm:p-8 bg-white text-slate-900 space-y-5 print-letter-sheet ${
+                  activeLetter.ukuranKertas === 'F4' ? 'print-paper-f4' : ''
+                }`}
+              >
                 {/* Kop Surat */}
-                <div className="flex items-center gap-4 border-b-4 border-double border-slate-900 pb-4">
-                  <img
-                    src={school.logoUrl}
-                    alt="Logo Sekolah"
-                    referrerPolicy="no-referrer"
-                    className="w-16 h-16 object-contain shrink-0"
-                  />
-                  <div className="flex-1 text-center">
-                    {activeLetter.kopStyle === 'aksara_bali' && (
-                      <p className="font-balinese text-sm text-slate-900">{school.aksaraBaliInstansi}</p>
-                    )}
-                    <p className="text-sm font-bold uppercase tracking-wide">{school.instansiInduk}</p>
-                    {activeLetter.kopStyle === 'aksara_bali' && (
-                      <p className="font-balinese text-xs text-slate-900 mt-0.5">{school.aksaraBaliDinas}</p>
-                    )}
-                    <p className="text-xs font-bold uppercase">{school.dinasPendidikan}</p>
-                    {activeLetter.kopStyle === 'aksara_bali' && (
-                      <p className="font-balinese text-sm font-semibold text-slate-900 mt-0.5">
-                        {school.aksaraBaliSekolah}
-                      </p>
-                    )}
-                    <p className="text-base font-extrabold uppercase mt-0.5">{school.namaSekolah}</p>
-                    <p className="text-[11px] text-slate-600 mt-1">
-                      {school.alamat}, {school.kecamatan}, {school.kabupatenKota} {school.kodePos} · Telp. {school.telepon}
-                    </p>
-                  </div>
-                </div>
+                {(() => {
+                  const kop = buildSchoolKopData(school);
+                  const showAksara = activeLetter.kopStyle === 'aksara_bali';
+                  const hasDinasLogo = Boolean(
+                    school.logoDinasUrl && isSafeEmblemUrl(school.logoDinasUrl)
+                  );
+                  const hasSchoolLogo = Boolean(school.logoUrl && isSafeEmblemUrl(school.logoUrl));
+                  return (
+                    <div className="flex items-center gap-2 sm:gap-4 border-b-4 border-double border-slate-900 pb-4 print-kop-row print-avoid-break">
+                      <div className="w-11 h-11 sm:w-16 sm:h-16 shrink-0 flex items-center justify-center print-kop-emblem">
+                        {hasDinasLogo && (
+                          <img
+                            src={school.logoDinasUrl}
+                            alt="Lambang Dinas Pendidikan"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain"
+                          />
+                        )}
+                      </div>
+                      <div className="flex-1 text-center min-w-0">
+                        {showAksara && (
+                          <p className="font-balinese text-sm text-slate-900">{kop.aksaraPemda}</p>
+                        )}
+                        <p className="text-sm font-bold uppercase tracking-wide">{kop.pemdaText}</p>
+                        {showAksara && (
+                          <p className="font-balinese text-xs text-slate-900 mt-0.5">
+                            {kop.aksaraDinas}
+                          </p>
+                        )}
+                        <p className="text-xs font-bold uppercase">{kop.dinasDetailText}</p>
+                        {showAksara && (
+                          <p className="font-balinese text-sm font-semibold text-slate-900 mt-0.5">
+                            {kop.aksaraSekolah}
+                          </p>
+                        )}
+                        <p className="text-base font-extrabold uppercase mt-0.5">
+                          {kop.sekolahText}
+                        </p>
+                        {showAksara && kop.aksaraAlamatTelp && (
+                          <p className="font-balinese text-[10px] text-slate-700 mt-0.5">
+                            {kop.aksaraAlamatTelp}
+                          </p>
+                        )}
+                        <p className="text-[11px] text-slate-600 mt-0.5">{kop.alamatTelpText}</p>
+                        {kop.contactLine2 && (
+                          <p className="text-[10px] text-slate-500 mt-0.5">{kop.contactLine2}</p>
+                        )}
+                      </div>
+                      <div className="w-11 h-11 sm:w-16 sm:h-16 shrink-0 flex items-center justify-center print-kop-emblem">
+                        {hasSchoolLogo && (
+                          <img
+                            src={school.logoUrl}
+                            alt="Lambang Sekolah"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Date & Meta */}
                 {activeLetter.kategoriFormat && activeLetter.kategoriFormat !== 'surat_dinas' ? (
@@ -839,7 +973,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="flex flex-col sm:flex-row justify-between gap-4 text-sm">
+                    <div className="flex flex-col sm:flex-row justify-between gap-4 text-sm print-letter-meta-row print-avoid-break">
                       <div className="space-y-1">
                         <div className="flex gap-2">
                           <span className="w-20 text-slate-600">Nomor</span>
@@ -859,12 +993,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
                         </div>
                       </div>
                       <div className="text-sm text-slate-700 shrink-0">
-                        {school.kabupatenKota},{' '}
-                        {new Date(activeLetter.tanggalSurat + 'T00:00:00').toLocaleDateString('id-ID', {
-                          day: 'numeric',
-                          month: 'long',
-                          year: 'numeric',
-                        })}
+                        {school.kabupatenKota}, {formatTanggalSuratId(activeLetter.tanggalSurat)}
                       </div>
                     </div>
 
@@ -882,23 +1011,18 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
 
                 {activeLetter.kategoriFormat && activeLetter.kategoriFormat !== 'surat_dinas' && (
                   <div className="pt-2 flex justify-end text-sm text-slate-700">
-                    <div className="w-72">
+                    <div className="w-full max-w-[18rem] sm:w-72 print-letter-sig-box">
                       {activeLetter.kategoriFormat === 'surat_keputusan' ? 'Ditetapkan di' : 'Dikeluarkan di'}:{' '}
                       {school.kabupatenKota}
                       <br />
-                      Pada tanggal:{' '}
-                      {new Date(activeLetter.tanggalSurat + 'T00:00:00').toLocaleDateString('id-ID', {
-                        day: 'numeric',
-                        month: 'long',
-                        year: 'numeric',
-                      })}
+                      Pada tanggal: {formatTanggalSuratId(activeLetter.tanggalSurat)}
                     </div>
                   </div>
                 )}
 
                 {/* Digital Signature Block */}
-                <div className="pt-6 flex justify-end">
-                  <div className="w-72 text-sm">
+                <div className="pt-6 flex justify-end print-avoid-break">
+                  <div className="w-full max-w-[18rem] sm:w-72 text-sm print-letter-sig-box">
                     <p>Kepala {school.namaSekolah},</p>
                     {activeLetter.digitalSignature ? (
                       <div
@@ -930,7 +1054,7 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono text-slate-500">
+                <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] font-mono text-slate-500 print-row print-avoid-break">
                   <span>Kode Barcode: {activeLetter.barcodeCode}</span>
                   <span>Format Cetak: {activeLetter.ukuranKertas} · {activeLetter.kopStyle === 'aksara_bali' ? 'Kop Aksara Bali' : 'Kop Biasa'}</span>
                 </div>
@@ -939,6 +1063,36 @@ export const LettersModule: React.FC<LettersModuleProps> = ({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onClose={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+        onConfirm={async () => {
+          if (!pendingDelete || !onDeleteLetter) return;
+          setDeleting(true);
+          try {
+            await onDeleteLetter(pendingDelete.id);
+            setPendingDelete(null);
+          } finally {
+            setDeleting(false);
+          }
+        }}
+        title={role === 'admin' ? 'Hapus Arsip Surat?' : 'Ajukan Hapus Arsip Surat?'}
+        message={
+          pendingDelete
+            ? `Surat nomor "${pendingDelete.nomorSurat}" (${pendingDelete.perihal}) akan ${
+                role === 'admin'
+                  ? 'dihapus permanen dari arsip sekolah.'
+                  : 'diajukan ke Admin / Kepala Sekolah untuk persetujuan penghapusan.'
+              }`
+            : ''
+        }
+        confirmLabel={role === 'admin' ? 'Ya, Hapus Surat' : 'Ya, Ajukan Hapus'}
+        busy={deleting}
+        destructive
+      />
     </div>
   );
 };
