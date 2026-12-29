@@ -58,6 +58,8 @@ export const SCHOOL_DIFF_LABELS: Record<string, string> = {
   namaSekolah: 'Nama Sekolah',
   npsn: 'NPSN',
   kodeSuratSekolah: 'Kode Surat',
+  nomorUrutSuratTerakhir: 'Nomor Urut Surat Terakhir',
+  nomorSuratTerakhir: 'Nomor Surat Terakhir Sekolah',
   instansiInduk: 'Instansi Induk',
   dinasPendidikan: 'Dinas Pendidikan',
   alamat: 'Alamat',

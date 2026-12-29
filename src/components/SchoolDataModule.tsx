@@ -4,6 +4,10 @@ import type { SchoolProfile, UserRole } from '../types/school';
 import { CloudinaryPhotoUploader } from './CloudinaryPhotoUploader';
 import { buildSchoolKopData, isSafeEmblemUrl } from '../utils/aksaraBali';
 import {
+  extractSequenceFromLetterNumber,
+  generateOfficialLetterNumber,
+} from '../utils/schoolLogic';
+import {
   runAutoDownloadOnFirstAccess,
   type GitHubAutoDownloadRecord,
   type GitHubReleaseAssetInfo,
@@ -39,6 +43,8 @@ export const SchoolDataModule: React.FC<SchoolDataModuleProps> = ({
     showAksaraBali: school.showAksaraBali !== false,
     logoDinasUrl: school.logoDinasUrl || '',
     faksimile: school.faksimile || '',
+    nomorUrutSuratTerakhir: school.nomorUrutSuratTerakhir ?? 0,
+    nomorSuratTerakhir: school.nomorSuratTerakhir || '',
   });
   const [saving, setSaving] = useState(false);
 
@@ -49,6 +55,8 @@ export const SchoolDataModule: React.FC<SchoolDataModuleProps> = ({
         showAksaraBali: school.showAksaraBali !== false,
         logoDinasUrl: school.logoDinasUrl || '',
         faksimile: school.faksimile || '',
+        nomorUrutSuratTerakhir: school.nomorUrutSuratTerakhir ?? 0,
+        nomorSuratTerakhir: school.nomorSuratTerakhir || '',
       });
     }
   }, [school, saving]);
@@ -371,6 +379,81 @@ export const SchoolDataModule: React.FC<SchoolDataModuleProps> = ({
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
               />
             </div>
+          </div>
+
+          <div className="md:col-span-2 rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+              <div>
+                <p className="text-xs font-semibold text-slate-800">
+                  Penomoran Surat Terakhir Sekolah (Lanjutan Buku Agenda)
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Isi nomor surat terakhir yang pernah dipakai sekolah agar penomoran otomatis langsung melanjutkan tanpa mengulang dari 001 (biarkan 0 jika mulai dari awal).
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="md:col-span-2">
+                <label
+                  htmlFor="school-last-letter-number"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Nomor Surat Terakhir Sebelumnya (Opsional)
+                </label>
+                <input
+                  id="school-last-letter-number"
+                  type="text"
+                  disabled={!canEdit}
+                  value={form.nomorSuratTerakhir || ''}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    const detected = extractSequenceFromLetterNumber(nextVal);
+                    setForm((prev) => ({
+                      ...prev,
+                      nomorSuratTerakhir: nextVal,
+                      nomorUrutSuratTerakhir:
+                        detected !== null ? detected : nextVal.trim() === '' ? 0 : prev.nomorUrutSuratTerakhir ?? 0,
+                    }));
+                  }}
+                  placeholder={`Contoh: 421.2/145/${form.kodeSuratSekolah || 'SKL'}/XII/2026`}
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="school-last-letter-seq"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Nomor Urut Terakhir
+                </label>
+                <input
+                  id="school-last-letter-seq"
+                  type="number"
+                  min={0}
+                  max={999999}
+                  step={1}
+                  disabled={!canEdit}
+                  value={form.nomorUrutSuratTerakhir ?? 0}
+                  onChange={(e) => {
+                    const parsed = Number.parseInt(e.target.value, 10);
+                    const safe = Number.isFinite(parsed) ? Math.max(0, Math.min(999999, parsed)) : 0;
+                    setForm({ ...form, nomorUrutSuratTerakhir: safe });
+                  }}
+                  className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] font-mono text-blue-900">
+              Pratinjau nomor surat keluar berikutnya:{' '}
+              <strong>
+                {generateOfficialLetterNumber({
+                  klasifikasiKode: '421.2',
+                  nomorUrut: Math.max(1, (form.nomorUrutSuratTerakhir ?? 0) + 1),
+                  kodeSuratSekolah: form.kodeSuratSekolah,
+                  tanggalSurat: new Date().toISOString().slice(0, 10),
+                })}
+              </strong>
+            </p>
           </div>
 
           <div className="md:col-span-2">

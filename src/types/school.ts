@@ -28,6 +28,8 @@ export interface SchoolProfile {
   status: 'Negeri' | 'Swasta';
   akreditasi: 'A' | 'B' | 'C' | 'Belum';
   kodeSuratSekolah: string;
+  nomorUrutSuratTerakhir?: number;
+  nomorSuratTerakhir?: string;
   instansiInduk: string;
   dinasPendidikan: string;
   aksaraBaliInstansi: string;

@@ -63,7 +63,12 @@ import {
   resolveGitHubDownloadTarget,
   resolveGitHubReleaseAssets,
 } from './storage/githubReleaseResolver.ts';
-import { deriveSchoolShortCode, generateDocumentReferenceCode } from '../utils/schoolLogic.ts';
+import {
+  deriveSchoolShortCode,
+  generateDocumentReferenceCode,
+  extractSequenceFromLetterNumber,
+  computeNextLetterSequenceInfo,
+} from '../utils/schoolLogic.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const VAULT_FILE = path.join(DATA_DIR, 'vault.enc.json');
@@ -511,9 +516,25 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
             : base.logoDinasUrl || ''
         : base.logoDinasUrl || '';
 
+    const rawLastLetterNumber =
+      typeof body.nomorSuratTerakhir === 'string'
+        ? body.nomorSuratTerakhir.trim().slice(0, 120)
+        : base.nomorSuratTerakhir || '';
+
+    const parsedSeqFromLastLetter = extractSequenceFromLetterNumber(rawLastLetterNumber);
+    let nextLastSeq = Math.max(0, Math.min(999999, Math.floor(Number(base.nomorUrutSuratTerakhir) || 0)));
+    if (body.nomorUrutSuratTerakhir !== undefined && body.nomorUrutSuratTerakhir !== null) {
+      const n = Number(body.nomorUrutSuratTerakhir);
+      nextLastSeq = Number.isFinite(n) ? Math.max(0, Math.min(999999, Math.floor(n))) : nextLastSeq;
+    } else if (typeof body.nomorSuratTerakhir === 'string') {
+      nextLastSeq = parsedSeqFromLastLetter ?? 0;
+    }
+
     const merged: SchoolProfile = {
       ...base,
       ...body,
+      nomorUrutSuratTerakhir: nextLastSeq,
+      nomorSuratTerakhir: rawLastLetterNumber,
       logoUrl: nextLogoUrl,
       logoDinasUrl: nextLogoDinasUrl,
       showAksaraBali:
@@ -2327,9 +2348,28 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
       return;
     }
     const now = new Date().toISOString();
+    const direction = body.arah === 'masuk' ? 'masuk' : 'keluar';
+    const isManual = Boolean(body.nomorManual);
+    const parsedFromNumber = extractSequenceFromLetterNumber(body.nomorSurat);
+    const seqInfo = computeNextLetterSequenceInfo({
+      letters: tenant.state.letters,
+      lastSchoolSequence: tenant.state.school.nomorUrutSuratTerakhir,
+      lastSchoolLetterNumber: tenant.state.school.nomorSuratTerakhir,
+    });
+    const explicitNomorUrut =
+      typeof body.nomorUrut === 'number' && Number.isFinite(body.nomorUrut) && body.nomorUrut >= 1
+        ? Math.min(999999, Math.floor(body.nomorUrut))
+        : null;
+    const resolvedNomorUrut =
+      direction === 'masuk'
+        ? parsedFromNumber ?? explicitNomorUrut ?? 0
+        : isManual && parsedFromNumber !== null
+          ? parsedFromNumber
+          : explicitNomorUrut ?? seqInfo.nextUrut;
+
     const created: OfficialLetter = {
       id: `let-${crypto.randomUUID().slice(0, 12)}`,
-      arah: body.arah === 'masuk' ? 'masuk' : 'keluar',
+      arah: direction,
       templateId: body.templateId,
       kategoriFormat: body.kategoriFormat || 'surat_dinas',
       judulDokumen: body.judulDokumen,
@@ -2340,9 +2380,9 @@ export function createExpressApp(options?: { vaultFilePath?: string }) {
           crypto.randomBytes(4).toString('hex')
         ),
       klasifikasiKode: body.klasifikasiKode || '421.2',
-      nomorUrut: body.nomorUrut || tenant.state.letters.length + 1,
+      nomorUrut: resolvedNomorUrut,
       nomorSurat: body.nomorSurat.trim(),
-      nomorManual: Boolean(body.nomorManual),
+      nomorManual: isManual,
       kopStyle: body.kopStyle === 'aksara_bali' ? 'aksara_bali' : 'biasa',
       tanggalSurat: body.tanggalSurat || now.slice(0, 10),
       lampiran: body.lampiran || '-',

@@ -822,6 +822,7 @@ export default function App() {
                   onApproveLetter={handleApproveLetter}
                   onSignLetter={handleSignLetter}
                   onDeleteLetter={handleDeleteLetter}
+                  onUpdateSchool={handleSaveSchool}
                 />
               )}
               {activeTab === 'inventaris' && (

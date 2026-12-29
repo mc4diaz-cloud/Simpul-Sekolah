@@ -335,6 +335,130 @@ export function generateOfficialLetterNumber(params: {
   return `${kode}/${urut}/${sekolah}/${toRomanMonth(month)}/${year}`;
 }
 
+/**
+ * Extracts the sequence integer from common Indonesian official letter number formats
+ * such as "421.2/146/SDN1-DPS/XII/2026", "005/042/SMPN1/I/2026", "145/SDN1/2026", or "145".
+ */
+export function extractSequenceFromLetterNumber(nomorSurat?: string | null): number | null {
+  if (!nomorSurat) return null;
+  const trimmed = nomorSurat.trim();
+  if (!trimmed) return null;
+
+  const normalizeSeq = (raw: string): number | null => {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 999999) return null;
+    return parsed;
+  };
+
+  if (trimmed.includes('/')) {
+    const parts = trimmed.split('/').map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      // Standard format: {klasifikasi}/{nomorUrut}/{kodeSekolah}/{bulan}/{tahun}
+      const secondMatch = parts[1].match(/^0*(\d{1,6})(?:$|[^0-9])/);
+      if (secondMatch) {
+        const val = normalizeSeq(secondMatch[1]);
+        if (val !== null) return val;
+      }
+
+      // Alternative leading number format: {nomorUrut}/{kodeSekolah}/{tahun}
+      const firstPureMatch = parts[0].match(/^0*(\d{1,6})$/);
+      if (firstPureMatch) {
+        const val = normalizeSeq(firstPureMatch[1]);
+        if (val !== null) return val;
+      }
+
+      // Fallback to intermediate purely numeric segments (excluding final year segment)
+      for (let i = 1; i < parts.length - 1; i += 1) {
+        const midMatch = parts[i].match(/^0*(\d{1,6})$/);
+        if (midMatch) {
+          const val = normalizeSeq(midMatch[1]);
+          if (val !== null) return val;
+        }
+      }
+    }
+    return null;
+  }
+
+  const singleMatch = trimmed.match(/^(?:NO\.?\s*)?0*(\d{1,6})$/i);
+  return singleMatch ? normalizeSeq(singleMatch[1]) : null;
+}
+
+export interface LetterSequenceSummary {
+  nextUrut: number;
+  effectiveLastUrut: number;
+  source: 'archive' | 'school_setting' | 'initial';
+  configuredLastUrut: number;
+  configuredLastLetterNumber: string;
+  archiveMaxUrut: number;
+  archiveLastLetter: {
+    nomorSurat: string;
+    nomorUrut: number;
+    tanggalSurat: string;
+    perihal: string;
+    nomorManual: boolean;
+  } | null;
+}
+
+export function computeNextLetterSequenceInfo(params: {
+  letters: Array<{
+    arah?: 'keluar' | 'masuk';
+    nomorUrut?: number;
+    nomorSurat?: string;
+    nomorManual?: boolean;
+    tanggalSurat?: string;
+    perihal?: string;
+  }>;
+  lastSchoolSequence?: number | null;
+  lastSchoolLetterNumber?: string | null;
+}): LetterSequenceSummary {
+  const configuredLastLetterNumber = (params.lastSchoolLetterNumber || '').trim();
+  const explicitSeq = Math.max(0, Math.min(999999, Math.floor(Number(params.lastSchoolSequence) || 0)));
+  const parsedSettingSeq =
+    explicitSeq === 0 && configuredLastLetterNumber
+      ? extractSequenceFromLetterNumber(configuredLastLetterNumber) || 0
+      : 0;
+  const configuredLastUrut = explicitSeq > 0 ? explicitSeq : parsedSettingSeq;
+
+  let archiveMaxUrut = 0;
+  let archiveLastLetter: LetterSequenceSummary['archiveLastLetter'] = null;
+
+  for (const item of params.letters) {
+    // Incoming mail uses external sender numbering and must not hijack school outgoing sequence.
+    if (item.arah === 'masuk') continue;
+    const rawUrut = Math.max(0, Math.floor(Number(item.nomorUrut) || 0));
+    const parsedFromNumber = extractSequenceFromLetterNumber(item.nomorSurat) || 0;
+    const effective = Math.max(rawUrut, parsedFromNumber);
+    if (effective > archiveMaxUrut) {
+      archiveMaxUrut = effective;
+      archiveLastLetter = {
+        nomorSurat: (item.nomorSurat || '').trim() || `#${effective}`,
+        nomorUrut: effective,
+        tanggalSurat: item.tanggalSurat || '-',
+        perihal: item.perihal || '-',
+        nomorManual: Boolean(item.nomorManual),
+      };
+    }
+  }
+
+  const effectiveLastUrut = Math.max(configuredLastUrut, archiveMaxUrut);
+  const source: LetterSequenceSummary['source'] =
+    effectiveLastUrut === 0
+      ? 'initial'
+      : archiveMaxUrut >= configuredLastUrut && archiveLastLetter !== null
+        ? 'archive'
+        : 'school_setting';
+
+  return {
+    nextUrut: effectiveLastUrut + 1,
+    effectiveLastUrut,
+    source,
+    configuredLastUrut,
+    configuredLastLetterNumber,
+    archiveMaxUrut,
+    archiveLastLetter,
+  };
+}
+
 export function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',

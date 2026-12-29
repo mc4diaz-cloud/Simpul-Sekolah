@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS public.schools (
   status text NOT NULL,
   akreditasi text NOT NULL,
   kode_surat_sekolah text NOT NULL DEFAULT '',
+  nomor_urut_surat_terakhir integer NOT NULL DEFAULT 0,
+  nomor_surat_terakhir text NOT NULL DEFAULT '',
   instansi_induk text NOT NULL DEFAULT '',
   dinas_pendidikan text NOT NULL DEFAULT '',
   aksara_bali_instansi text NOT NULL DEFAULT '',
@@ -85,6 +87,8 @@ CREATE TABLE IF NOT EXISTS public.schools (
 ALTER TABLE public.schools ADD COLUMN IF NOT EXISTS logo_dinas_url text NOT NULL DEFAULT '';
 ALTER TABLE public.schools ADD COLUMN IF NOT EXISTS show_aksara_bali boolean NOT NULL DEFAULT true;
 ALTER TABLE public.schools ADD COLUMN IF NOT EXISTS faksimile text NOT NULL DEFAULT '';
+ALTER TABLE public.schools ADD COLUMN IF NOT EXISTS nomor_urut_surat_terakhir integer NOT NULL DEFAULT 0;
+ALTER TABLE public.schools ADD COLUMN IF NOT EXISTS nomor_surat_terakhir text NOT NULL DEFAULT '';
 
 -- =============================================================================
 -- 2. Data Pokok Siswa (NIK & Catatan Dienkripsi AES-256-GCM oleh Server)

@@ -214,6 +214,14 @@ function mapSchoolRow(row: Record<string, unknown>, fallback: SchoolProfile): Sc
     status: (row.status as SchoolProfile['status']) || fallback.status,
     akreditasi: (row.akreditasi as SchoolProfile['akreditasi']) || fallback.akreditasi,
     kodeSuratSekolah: String(row.kode_surat_sekolah ?? fallback.kodeSuratSekolah),
+    nomorUrutSuratTerakhir: Math.max(
+      0,
+      Number(row.nomor_urut_surat_terakhir ?? fallback.nomorUrutSuratTerakhir ?? 0) || 0
+    ),
+    nomorSuratTerakhir:
+      row.nomor_surat_terakhir !== undefined && row.nomor_surat_terakhir !== null
+        ? String(row.nomor_surat_terakhir)
+        : fallback.nomorSuratTerakhir || '',
     instansiInduk: String(row.instansi_induk ?? fallback.instansiInduk),
     dinasPendidikan: String(row.dinas_pendidikan ?? fallback.dinasPendidikan),
     aksaraBaliInstansi: String(row.aksara_bali_instansi ?? fallback.aksaraBaliInstansi),
@@ -642,20 +650,24 @@ export async function syncVaultStateToPostgres(
       await client.query(
         `INSERT INTO public.schools (
           id, npsn, nama_sekolah, jenjang, status, akreditasi, kode_surat_sekolah,
+          nomor_urut_surat_terakhir, nomor_surat_terakhir,
           instansi_induk, dinas_pendidikan, aksara_bali_instansi, aksara_bali_dinas, aksara_bali_sekolah,
           alamat, kelurahan, kecamatan, kabupaten_kota, provinsi, kode_pos,
           telepon, email, website, kepala_sekolah, nip_kepala_sekolah, logo_url,
           logo_dinas_url, show_aksara_bali, faksimile, github_repo_url, updated_at
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7,
-          $8, $9, $10, $11, $12,
-          $13, $14, $15, $16, $17, $18,
-          $19, $20, $21, $22, $23, $24,
-          $25, $26, $27, $28, $29
+          $8, $9,
+          $10, $11, $12, $13, $14,
+          $15, $16, $17, $18, $19, $20,
+          $21, $22, $23, $24, $25, $26,
+          $27, $28, $29, $30, $31
         )
         ON CONFLICT (id) DO UPDATE SET
           npsn = EXCLUDED.npsn, nama_sekolah = EXCLUDED.nama_sekolah, jenjang = EXCLUDED.jenjang,
           status = EXCLUDED.status, akreditasi = EXCLUDED.akreditasi, kode_surat_sekolah = EXCLUDED.kode_surat_sekolah,
+          nomor_urut_surat_terakhir = EXCLUDED.nomor_urut_surat_terakhir,
+          nomor_surat_terakhir = EXCLUDED.nomor_surat_terakhir,
           instansi_induk = EXCLUDED.instansi_induk, dinas_pendidikan = EXCLUDED.dinas_pendidikan,
           aksara_bali_instansi = EXCLUDED.aksara_bali_instansi, aksara_bali_dinas = EXCLUDED.aksara_bali_dinas,
           aksara_bali_sekolah = EXCLUDED.aksara_bali_sekolah, alamat = EXCLUDED.alamat, kelurahan = EXCLUDED.kelurahan,
@@ -667,6 +679,8 @@ export async function syncVaultStateToPostgres(
           github_repo_url = EXCLUDED.github_repo_url, updated_at = EXCLUDED.updated_at`,
         [
           schoolId, s.npsn, s.namaSekolah, s.jenjang, s.status, s.akreditasi, s.kodeSuratSekolah,
+          Math.max(0, Math.floor(Number(s.nomorUrutSuratTerakhir) || 0)),
+          (s.nomorSuratTerakhir || '').trim(),
           s.instansiInduk, s.dinasPendidikan, s.aksaraBaliInstansi, s.aksaraBaliDinas, s.aksaraBaliSekolah,
           s.alamat, s.kelurahan, s.kecamatan, s.kabupatenKota, s.provinsi, s.kodePos,
           s.telepon, s.email, s.website, s.kepalaSekolah, s.nipKepalaSekolah, s.logoUrl,

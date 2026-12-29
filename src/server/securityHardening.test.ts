@@ -615,5 +615,112 @@ describe('Security & Reliability Hardening Regressions', () => {
     expect(existing.nama).toBe('Siswa Asli');
     expect(existing.nik).toBe('5171010101120001');
   });
+
+  it('persists school last letter number baseline and aligns manual outgoing letters without incoming hijacking', async () => {
+    const schoolId = 'letter-seq-school';
+    const adminToken = await claimAdminAndLogin(schoolId, 'kepsek@letterseq.sch.id');
+
+    // Auto-extracts nomorUrutSuratTerakhir from nomorSuratTerakhir when sequence is omitted
+    const schoolAuto = await api(
+      'PUT',
+      '/api/school',
+      {
+        nomorSuratTerakhir: '421.2/145/SDN1-TEST/XII/2026',
+      },
+      adminToken
+    );
+    expect(schoolAuto.status).toBe(200);
+    expect(schoolAuto.data.nomorSuratTerakhir).toBe('421.2/145/SDN1-TEST/XII/2026');
+    expect(schoolAuto.data.nomorUrutSuratTerakhir).toBe(145);
+
+    // Explicit 0 resets school baseline so user can restart from 001 if desired
+    const schoolReset = await api(
+      'PUT',
+      '/api/school',
+      {
+        nomorUrutSuratTerakhir: 0,
+        nomorSuratTerakhir: '',
+      },
+      adminToken
+    );
+    expect(schoolReset.status).toBe(200);
+    expect(schoolReset.data.nomorUrutSuratTerakhir).toBe(0);
+    expect(schoolReset.data.nomorSuratTerakhir).toBe('');
+
+    // Re-set school baseline to 145
+    await api(
+      'PUT',
+      '/api/school',
+      {
+        nomorUrutSuratTerakhir: 145,
+        nomorSuratTerakhir: '421.2/145/SDN1-TEST/XII/2026',
+      },
+      adminToken
+    );
+
+    // Incoming letter with high external number must not advance outgoing sequence
+    const incoming = await api(
+      'POST',
+      '/api/letters',
+      {
+        arah: 'masuk',
+        nomorSurat: '005/999/DISDIK/XII/2026',
+        nomorManual: true,
+        tanggalSurat: '2026-12-28',
+        klasifikasiKode: '005',
+        perihal: 'Surat Masuk Dinas',
+        tujuanAtauPengirim: 'Dinas Pendidikan',
+        isiSurat: 'Undangan rapat dinas.',
+      },
+      adminToken
+    );
+    expect(incoming.status).toBe(201);
+    expect(incoming.data.arah).toBe('masuk');
+
+    // Manual outgoing letter extracts nomorUrut 250 from its nomorSurat
+    const manualOut = await api(
+      'POST',
+      '/api/letters',
+      {
+        arah: 'keluar',
+        nomorManual: true,
+        nomorSurat: '421.2/250/SDN1-TEST/XII/2026',
+        tanggalSurat: '2026-12-28',
+        klasifikasiKode: '421.2',
+        perihal: 'Surat Keputusan Manual',
+        tujuanAtauPengirim: 'Komite Sekolah',
+        isiSurat: 'Penetapan komite sekolah.',
+      },
+      adminToken
+    );
+    expect(manualOut.status).toBe(201);
+    expect(manualOut.data.nomorUrut).toBe(250);
+    expect(manualOut.data.nomorSurat).toBe('421.2/250/SDN1-TEST/XII/2026');
+
+    // Automatic outgoing letter without explicit nomorUrut continues at 251
+    const nextAutoOut = await api(
+      'POST',
+      '/api/letters',
+      {
+        arah: 'keluar',
+        nomorManual: false,
+        nomorSurat: '421.2/251/SDN1-TEST/XII/2026',
+        tanggalSurat: '2026-12-28',
+        klasifikasiKode: '421.2',
+        perihal: 'Surat Lanjutan Otomatis',
+        tujuanAtauPengirim: 'Wali Murid',
+        isiSurat: 'Pemberitahuan libur semester.',
+      },
+      adminToken
+    );
+    expect(nextAutoOut.status).toBe(201);
+    expect(nextAutoOut.data.nomorUrut).toBe(251);
+
+    const snap = await api('GET', '/api/data/snapshot', undefined, adminToken);
+    expect(snap.status).toBe(200);
+    expect(snap.data.school.nomorUrutSuratTerakhir).toBe(145);
+    expect(snap.data.letters.some((l: any) => l.id === manualOut.data.id && l.nomorUrut === 250)).toBe(true);
+    expect(snap.data.letters.some((l: any) => l.id === nextAutoOut.data.id && l.nomorUrut === 251)).toBe(true);
+  });
 });
 

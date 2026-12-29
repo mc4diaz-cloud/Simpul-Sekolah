@@ -6,6 +6,8 @@ import {
   verifyNIK,
   buildGoogleAddressLookupUrl,
   generateOfficialLetterNumber,
+  extractSequenceFromLetterNumber,
+  computeNextLetterSequenceInfo,
   calculateFinanceSummary,
   sanitizeExternalUrl,
 } from './schoolLogic';
@@ -84,6 +86,45 @@ describe('Simpul Sekolah Domain & Cryptography Suite', () => {
       tanggalSurat: '2026-12-17',
     });
     expect(num).toBe('421.2/007/SDN1-DPS/XII/2026');
+  });
+
+  it('extractSequenceFromLetterNumber parses standard, short, and plain letter sequences', () => {
+    expect(extractSequenceFromLetterNumber('421.2/145/SDN1-DPS/XII/2026')).toBe(145);
+    expect(extractSequenceFromLetterNumber('005/009/SMP/I/2026')).toBe(9);
+    expect(extractSequenceFromLetterNumber('145/SDN1/2026')).toBe(145);
+    expect(extractSequenceFromLetterNumber('42')).toBe(42);
+    expect(extractSequenceFromLetterNumber('No. 088')).toBe(88);
+    expect(extractSequenceFromLetterNumber('')).toBeNull();
+    expect(extractSequenceFromLetterNumber('TIDAK-ADA-ANGKA/SKL')).toBeNull();
+  });
+
+  it('computeNextLetterSequenceInfo aligns from school setting, archive, and ignores incoming mail', () => {
+    const initial = computeNextLetterSequenceInfo({ letters: [] });
+    expect(initial.nextUrut).toBe(1);
+    expect(initial.source).toBe('initial');
+
+    const fromSchool = computeNextLetterSequenceInfo({
+      letters: [{ arah: 'masuk', nomorUrut: 999, nomorSurat: '005/999/DISDIK/XII/2026' }],
+      lastSchoolSequence: 145,
+      lastSchoolLetterNumber: '421.2/145/SDN1-DPS/XII/2026',
+    });
+    expect(fromSchool.nextUrut).toBe(146);
+    expect(fromSchool.effectiveLastUrut).toBe(145);
+    expect(fromSchool.source).toBe('school_setting');
+
+    const fromManualArchive = computeNextLetterSequenceInfo({
+      letters: [
+        { arah: 'masuk', nomorUrut: 999, nomorSurat: '005/999/DISDIK/XII/2026' },
+        { arah: 'keluar', nomorUrut: 146, nomorSurat: '421.2/146/SDN1-DPS/XII/2026', tanggalSurat: '2026-12-20', perihal: 'Undangan' },
+        { arah: 'keluar', nomorUrut: 0, nomorSurat: '421.2/200/SDN1-DPS/XII/2026', nomorManual: true, tanggalSurat: '2026-12-21', perihal: 'SK Manual' },
+      ],
+      lastSchoolSequence: 145,
+      lastSchoolLetterNumber: '421.2/145/SDN1-DPS/XII/2026',
+    });
+    expect(fromManualArchive.nextUrut).toBe(201);
+    expect(fromManualArchive.effectiveLastUrut).toBe(200);
+    expect(fromManualArchive.source).toBe('archive');
+    expect(fromManualArchive.archiveLastLetter?.nomorSurat).toBe('421.2/200/SDN1-DPS/XII/2026');
   });
 
   it('calculateFinanceSummary sums penerimaan, pengeluaran, and saldo', () => {

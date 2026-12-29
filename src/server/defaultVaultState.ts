@@ -8,6 +8,8 @@ export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
   status: 'Negeri',
   akreditasi: 'A',
   kodeSuratSekolah: 'SDN1-RNDPS',
+  nomorUrutSuratTerakhir: 0,
+  nomorSuratTerakhir: '',
   instansiInduk: 'PEMERINTAH KOTA DENPASAR',
   dinasPendidikan: 'DINAS PENDIDIKAN KEPEMUDAAN DAN OLAHRAGA',
   aksaraBaliInstansi: transliterate('PEMERINTAH KOTA DENPASAR'),
